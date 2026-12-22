@@ -1,0 +1,220 @@
+package app.kuthuri.telegram
+
+import app.kuthuri.domain.AuthException
+import app.kuthuri.domain.AuthState
+import app.kuthuri.domain.ContentHash
+import app.kuthuri.domain.DeviceId
+import app.kuthuri.domain.FileId
+import app.kuthuri.domain.FileVersion
+import app.kuthuri.domain.VersionId
+import app.kuthuri.storage.ManifestKind
+import app.kuthuri.storage.ObjectManifest
+import app.kuthuri.storage.StorageException
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toOkioPath
+import org.drinkless.tdlib.TdApi
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class TelegramTest {
+    private val telegram = FakeTelegram()
+    private val directory = kotlin.io.path.createTempDirectory("tdlib").toFile()
+    private val session = TelegramSession(
+        TelegramConfig(1, "hash", directory, "test", "1", "1", "en") { ByteArray(32) },
+        telegram,
+    )
+    private val provider = TelegramStorageProvider(session)
+    private val content = File(directory, "photo.jpg").apply { writeText("content") }
+
+    @AfterTest
+    fun cleanUp() {
+        directory.deleteRecursively()
+    }
+
+    private fun manifest(kind: ManifestKind = ManifestKind.OBJECT) = ObjectManifest(
+        kind,
+        FileVersion(
+            VersionId(Uuid.random().toString()), FileId(Uuid.random().toString()), "photo.jpg", "image/jpeg",
+            ContentHash("0".repeat(64)), content.length(), null, Instant.fromEpochMilliseconds(5),
+            DeviceId(Uuid.random().toString()),
+        ),
+    )
+
+    private suspend fun TestScope.signIn() {
+        session.start(backgroundScope)
+        session.state.first { it is AuthState.WaitPhoneNumber }
+        session.submitPhoneNumber("+1")
+        session.state.first { it is AuthState.WaitCode }
+        session.submitCode("11111")
+        session.state.first { it is AuthState.WaitPassword }
+        session.submitPassword("rex")
+        session.state.first { it is AuthState.Ready }
+    }
+
+    private suspend fun upload(manifest: ObjectManifest = manifest()) =
+        provider.upload(telegram.channels.first().chatId.toString(), content.toOkioPath(), manifest) {}
+
+    private suspend fun connect() = provider.connect { null }
+
+    @Test
+    fun signsInAndExplainsAWrongCode() = runTest {
+        session.start(backgroundScope)
+        session.state.first { it is AuthState.WaitPhoneNumber }
+        session.submitPhoneNumber("+1")
+        assertEquals(AuthState.WaitCode("+1"), session.state.first { it is AuthState.WaitCode })
+        val error = assertFailsWith<AuthException> { session.submitCode("9") }
+        assertEquals("That code is not correct.", error.message)
+        session.submitCode("11111")
+        assertEquals(AuthState.WaitPassword("pet"), session.state.first { it is AuthState.WaitPassword })
+        session.submitPassword("rex")
+        session.state.first { it is AuthState.Ready }
+    }
+
+    @Test
+    fun aRevokedSessionReturnsToSignInAndCanSignInAgain() = runTest {
+        signIn()
+        connect()
+        telegram.endSession()
+        assertEquals(
+            AuthState.WaitPhoneNumber(sessionWasRevoked = true),
+            session.state.first { it is AuthState.WaitPhoneNumber },
+        )
+        assertEquals(2, telegram.clientsCreated)
+        assertFailsWith<StorageException.Unauthorized> { connect() }
+        session.submitPhoneNumber("+1")
+        session.state.first { it is AuthState.WaitCode }
+        session.submitCode("11111")
+        session.state.first { it is AuthState.WaitPassword }
+        session.submitPassword("rex")
+        session.state.first { it is AuthState.Ready }
+        connect()
+        assertEquals(1, telegram.channels.size)
+    }
+
+    @Test
+    fun signingOutIsNotReportedAsRevocation() = runTest {
+        signIn()
+        session.signOut()
+        assertEquals(
+            AuthState.WaitPhoneNumber(sessionWasRevoked = false),
+            session.state.first { it is AuthState.WaitPhoneNumber },
+        )
+    }
+
+    @Test
+    fun anUnreadableDatabaseIsReplaced() = runTest {
+        telegram.databaseKeyRejected = true
+        File(directory, "db").mkdirs()
+        session.start(backgroundScope)
+        session.state.first { it is AuthState.WaitPhoneNumber }
+        assertFalse(File(directory, "db").exists())
+        assertEquals(2, telegram.clientsCreated)
+    }
+
+    @Test
+    fun reusesOnlyTheOldestOwnedChannelWithTheMarker() = runTest {
+        val marker = TelegramStorageProvider.CHANNEL_MARKER
+        telegram.channels += FakeTelegram.Channel(5, "news", owned = true)
+        telegram.channels += FakeTelegram.Channel(6, marker, owned = false)
+        telegram.channels += FakeTelegram.Channel(9, marker, owned = true)
+        telegram.channels += FakeTelegram.Channel(7, "renamed $marker", owned = true)
+        signIn()
+        assertEquals("-1000000000007", connect().ref)
+        // A remembered channel wins, unless it no longer exists.
+        assertEquals("-1000000000009", provider.connect { "-1000000000009" }.ref)
+        assertEquals("-1000000000007", provider.connect { "-1000000000404" }.ref)
+        assertEquals(4, telegram.channels.size)
+    }
+
+    @Test
+    fun storesEnumeratesAndDownloads() = runTest {
+        signIn()
+        val container = connect()
+        val first = manifest()
+        val ref = upload(first)
+        val reference = manifest(ManifestKind.REFERENCE)
+        provider.publish(container.ref, reference)
+        val foreign = TdApi.FormattedText("hi", emptyArray())
+        telegram.messages += telegram.message(900, TdApi.MessageText(foreign, null, null))
+        val third = manifest()
+        upload(third)
+
+        // The fake serves two messages per page, so this also covers paging.
+        val entries = provider.enumerate(container.ref).toList()
+        assertEquals(setOf(third, reference, first), entries.map { it.manifest }.toSet())
+        assertEquals(content.path, provider.download(ref) {}.toString())
+        assertTrue(provider.exists(ref))
+        provider.delete(ref)
+        assertFalse(provider.exists(ref))
+        assertFailsWith<StorageException.NotFound> { provider.download(ref) {} }
+    }
+
+    @Test
+    fun mapsSendFailures() = runTest {
+        signIn()
+        connect()
+        fun failWith(code: Int, text: String) {
+            telegram.onSend = { TdApi.UpdateMessageSendFailed(it, it.id, TdApi.Error(code, text)) }
+        }
+        failWith(429, "Too Many Requests: retry after 17")
+        assertEquals(17.seconds, assertFailsWith<StorageException.RateLimited> { upload() }.retryAfter)
+        failWith(420, "FLOOD_WAIT_8")
+        assertEquals(8.seconds, assertFailsWith<StorageException.RateLimited> { upload() }.retryAfter)
+        failWith(500, "Internal")
+        assertFailsWith<StorageException.Transient> { upload() }
+        failWith(400, "FILE_PARTS_INVALID")
+        assertFailsWith<StorageException.Rejected> { upload() }
+    }
+
+    @Test
+    fun discardsAnObjectWhoseMetadataWasAltered() = runTest {
+        signIn()
+        connect()
+        val deliver = telegram.onSend
+        telegram.onSend = {
+            (it.content as TdApi.MessageDocument).caption.text = "trimmed"
+            deliver(it)
+        }
+        assertFailsWith<StorageException.Rejected> { upload() }
+        assertTrue(telegram.messages.isEmpty())
+    }
+
+    @Test
+    fun revocationDuringAnUploadFailsItInsteadOfHanging() = runTest {
+        signIn()
+        connect()
+        telegram.onSend = { null }
+        val result = async { runCatching { upload() } }
+        runCurrent()
+        telegram.endSession()
+        assertIs<StorageException.Unauthorized>(result.await().exceptionOrNull())
+    }
+
+    @Test
+    fun cancellingAnUploadWithdrawsThePendingMessage() = runTest {
+        signIn()
+        connect()
+        telegram.onSend = { null }
+        val upload = launch { upload() }
+        runCurrent()
+        upload.cancel()
+        upload.join()
+        assertIs<TdApi.DeleteMessages>(telegram.requests.last())
+    }
+}

@@ -1,0 +1,67 @@
+CREATE TABLE transfer_jobs (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL,
+    state TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    modified_at INTEGER,
+    version_created_at INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    local_path TEXT NOT NULL,
+    bytes_done INTEGER NOT NULL,
+    attempts INTEGER NOT NULL,
+    started_at INTEGER,
+    created_at INTEGER NOT NULL,
+    outcome TEXT,
+    last_error TEXT
+);
+
+CREATE INDEX transfer_jobs_by_state ON transfer_jobs(account_id, state, created_at);
+
+insertJob:
+INSERT INTO transfer_jobs VALUES ?;
+
+selectJob:
+SELECT * FROM transfer_jobs WHERE id = ?;
+
+selectJobs:
+SELECT * FROM transfer_jobs WHERE account_id = ? ORDER BY created_at DESC, id;
+
+selectNextQueued:
+SELECT * FROM transfer_jobs WHERE account_id = ? AND state = 'QUEUED' ORDER BY created_at, id LIMIT 1;
+
+-- started_at keeps the first attempt's time: any attempt may have reached the remote side.
+markRunning:
+UPDATE transfer_jobs SET state = 'RUNNING', started_at = coalesce(started_at, ?), bytes_done = 0 WHERE id = ?;
+
+requeueInterrupted:
+UPDATE transfer_jobs SET state = 'QUEUED' WHERE state = 'RUNNING';
+
+requeueJob:
+UPDATE transfer_jobs SET state = 'QUEUED', attempts = ?, last_error = ? WHERE id = ? AND state = 'RUNNING';
+
+setProgress:
+UPDATE transfer_jobs SET bytes_done = ? WHERE id = ? AND state = 'RUNNING';
+
+failJob:
+UPDATE transfer_jobs SET state = 'FAILED', last_error = ? WHERE id = ? AND state = 'RUNNING';
+
+cancelJob:
+UPDATE transfer_jobs SET state = 'CANCELLED' WHERE id = ?;
+
+retryJob:
+UPDATE transfer_jobs SET state = 'QUEUED', attempts = 0, last_error = NULL WHERE id = ? AND state = 'FAILED';
+
+completeJob:
+UPDATE transfer_jobs SET state = 'COMPLETED', outcome = ?, bytes_done = size_bytes, last_error = NULL WHERE id = ?;
+
+selectUnfinishedPaths:
+SELECT local_path FROM transfer_jobs WHERE state IN ('QUEUED', 'RUNNING', 'FAILED');
+
+deleteFinished:
+DELETE FROM transfer_jobs WHERE account_id = ? AND state IN ('COMPLETED', 'CANCELLED');

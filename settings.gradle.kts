@@ -1,0 +1,34 @@
+pluginManagement {
+    includeBuild("build-logic")
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        mavenCentral()
+        // JitPack serves only the prebuilt TDLib; nothing else may resolve from it.
+        exclusiveContent {
+            forRepository { maven("https://jitpack.io") }
+            filter { includeGroup("com.github.tdlibx") }
+        }
+    }
+}
+
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+
+rootProject.name = "kuthuri"
+
+include(
+    ":androidApp",
+    ":core:domain",
+    ":core:storage",
+    ":core:database",
+    ":features:transfers",
+    ":integrations:telegram:android",
+)

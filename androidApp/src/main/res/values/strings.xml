@@ -1,0 +1,60 @@
+<resources>
+    <string name="app_name">Kuthuri</string>
+    <string name="retry">Try again</string>
+    <string name="cancel">Cancel</string>
+    <string name="next">Next</string>
+    <string name="connecting">Connecting to Telegram…</string>
+    <string name="finding_storage">Finding your storage channel…</string>
+    <string name="building_index">Reading your stored files…</string>
+    <string name="signing_out">Signing out…</string>
+    <string name="missing_credentials">This build has no Telegram API credentials. Add telegram.apiId and telegram.apiHash to local.properties and rebuild. The README explains how to get them.</string>
+
+    <string name="sign_in_title">Sign in with Telegram</string>
+    <string name="sign_in_disclosure">Your files are kept in a private channel in your own Telegram account. They are not end-to-end encrypted: Telegram can technically read them. Kuthuri has no server of its own.</string>
+    <string name="session_ended">Your Telegram session was ended, for example from another device. Sign in again to continue. Files waiting to upload are still here.</string>
+    <string name="phone_number">Phone number with country code</string>
+    <string name="use_qr">Sign in with a QR code</string>
+    <string name="start_over">Start over</string>
+    <string name="code_sent">Enter the code Telegram sent for %1$s.</string>
+    <string name="code">Code</string>
+    <string name="password_needed">This account has two-step verification.</string>
+    <string name="password_hint">Hint: %1$s</string>
+    <string name="password">Password</string>
+    <string name="email_needed">Telegram needs an email address for sign-in codes.</string>
+    <string name="email">Email address</string>
+    <string name="email_code_sent">Enter the code sent to %1$s.</string>
+    <string name="qr_instructions">On a phone that is signed in to Telegram, open Settings, then Devices, then Link Desktop Device, and scan this code.</string>
+    <string name="qr_description">Telegram sign-in QR code</string>
+
+    <string name="add_files">Add files</string>
+    <string name="check_storage">Check storage</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sign_out_question">Sign out of Telegram?</string>
+    <string name="sign_out_explanation">Your stored files stay in your Telegram account, and the file list stays on this device.</string>
+    <string name="files">Files</string>
+    <string name="transfers">Transfers</string>
+    <string name="clear_finished">Clear finished</string>
+    <string name="empty">Nothing stored yet. Add a file to upload it to your private channel.</string>
+    <string name="unavailable">No longer in Telegram</string>
+    <string name="restore">Restore</string>
+    <string name="save_as">Save as…</string>
+    <string name="saved">Saved</string>
+    <string name="check_result">Checked. Objects found: %1$d. Newly missing: %2$d.</string>
+    <string name="add_failed">%1$s: %2$s</string>
+    <string name="unreadable_file">The file could not be read</string>
+    <string name="save_failed">The file could not be saved</string>
+
+    <string name="state_queued">Waiting</string>
+    <string name="state_queued_after_error">Waiting to retry: %1$s</string>
+    <string name="state_uploading">Uploading %1$s of %2$s</string>
+    <string name="state_restoring">Restoring %1$s of %2$s</string>
+    <string name="state_failed">Failed: %1$s</string>
+    <string name="state_cancelled">Cancelled</string>
+    <string name="state_uploaded">Uploaded</string>
+    <string name="state_referenced">Added without uploading; same content was already stored</string>
+    <string name="state_already_stored">Already stored</string>
+    <string name="state_restored">Restored and verified</string>
+
+    <string name="channel_transfers">File transfers</string>
+    <string name="notification_title">Transferring files</string>
+</resources>

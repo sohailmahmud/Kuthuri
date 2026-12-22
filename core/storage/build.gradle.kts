@@ -1,0 +1,15 @@
+plugins {
+    id("kuthuri.multiplatform")
+    alias(libs.plugins.kotlin.serialization)
+}
+
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            api(projects.core.domain)
+            api(libs.okio)
+            implementation(libs.serialization.json)
+        }
+        commonTest.dependencies { implementation(libs.kotlin.test) }
+    }
+}

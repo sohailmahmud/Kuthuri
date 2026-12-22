@@ -1,0 +1,76 @@
+package app.kuthuri.domain
+
+import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
+
+/** Local, offline-readable index of everything stored remotely. */
+interface FileIndex {
+    fun observeFiles(accountId: AccountId): Flow<List<StoredFile>>
+
+    /** This installation's identity, created on first use. */
+    suspend fun localDevice(name: String, now: Instant): DeviceId
+
+    suspend fun findAccount(provider: String, accountKey: String): Account?
+
+    suspend fun saveAccount(provider: String, accountKey: String, containerRef: String, now: Instant): Account
+
+    suspend fun setLastFullScan(accountId: AccountId, at: Instant)
+
+    suspend fun findVersion(accountId: AccountId, id: VersionId): FileVersion?
+
+    suspend fun findVersion(accountId: AccountId, name: String, hash: ContentHash): FileVersion?
+
+    suspend fun findAvailableObjects(accountId: AccountId, hash: ContentHash, sizeBytes: Long): List<RemoteRef>
+
+    suspend fun setObjectStatus(accountId: AccountId, ref: RemoteRef, status: RemoteObjectStatus)
+
+    /** Adds versions and objects. Safe to repeat with entries that are already indexed. */
+    suspend fun record(
+        accountId: AccountId,
+        versions: List<FileVersion>,
+        objects: List<RemoteObject>,
+        now: Instant,
+    )
+
+    /** Marks objects indexed before [recordedBefore] and absent from [seen] as missing. Returns how many changed. */
+    suspend fun markUnseenAsMissing(accountId: AccountId, seen: Set<RemoteRef>, recordedBefore: Instant): Int
+}
+
+interface TransferStore {
+    fun observeJobs(accountId: AccountId): Flow<List<TransferJob>>
+
+    suspend fun add(job: TransferJob)
+
+    suspend fun find(id: JobId): TransferJob?
+
+    /** Moves the oldest queued job to RUNNING. The returned job shows its state from before the claim. */
+    suspend fun claimNext(accountId: AccountId, now: Instant): TransferJob?
+
+    /** Returns jobs left RUNNING by a dead process to the queue. */
+    suspend fun requeueInterrupted()
+
+    suspend fun requeue(id: JobId, attempts: Int, error: String?)
+
+    suspend fun setProgress(id: JobId, bytesDone: Long)
+
+    suspend fun fail(id: JobId, error: String)
+
+    /** Returns false if the job had already finished. */
+    suspend fun cancel(id: JobId): Boolean
+
+    /** Puts a failed job back in the queue with a fresh attempt budget. */
+    suspend fun retry(id: JobId)
+
+    /** Completes a job and indexes its result in one transaction. */
+    suspend fun complete(
+        id: JobId,
+        outcome: TransferOutcome,
+        version: FileVersion?,
+        remoteObject: RemoteObject?,
+        now: Instant,
+    )
+
+    suspend fun unfinishedLocalPaths(): Set<String>
+
+    suspend fun clearFinished(accountId: AccountId)
+}

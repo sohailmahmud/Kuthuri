@@ -1,0 +1,122 @@
+-- Timestamps are UTC epoch milliseconds. Ids are UUIDs.
+
+CREATE TABLE devices (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_local INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE accounts (
+    id TEXT NOT NULL PRIMARY KEY,
+    provider TEXT NOT NULL,
+    account_key TEXT NOT NULL,
+    container_ref TEXT NOT NULL,
+    last_full_scan_at INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE (provider, account_key)
+);
+
+CREATE TABLE files (
+    id TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    PRIMARY KEY (account_id, id)
+);
+
+CREATE TABLE file_versions (
+    id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    modified_at INTEGER,
+    created_at INTEGER NOT NULL,
+    -- Not a foreign key: a version can arrive from a device this one knows nothing else about.
+    device_id TEXT NOT NULL,
+    PRIMARY KEY (account_id, id),
+    FOREIGN KEY (account_id, file_id) REFERENCES files(account_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX file_versions_by_file ON file_versions(account_id, file_id, created_at);
+CREATE INDEX file_versions_by_content ON file_versions(account_id, sha256);
+
+CREATE TABLE remote_objects (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ref TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ref)
+);
+
+CREATE INDEX remote_objects_by_content ON remote_objects(account_id, sha256, status);
+
+selectLocalDevice:
+SELECT id FROM devices WHERE is_local = 1 LIMIT 1;
+
+insertDevice:
+INSERT INTO devices(id, name, is_local, created_at) VALUES (?, ?, ?, ?);
+
+selectAccount:
+SELECT * FROM accounts WHERE provider = ? AND account_key = ?;
+
+insertAccount:
+INSERT INTO accounts(id, provider, account_key, container_ref, created_at) VALUES (?, ?, ?, ?, ?);
+
+-- A different container has not been scanned yet.
+updateContainer:
+UPDATE accounts SET container_ref = :ref, last_full_scan_at = NULL WHERE id = :id AND container_ref != :ref;
+
+setLastFullScan:
+UPDATE accounts SET last_full_scan_at = ? WHERE id = ?;
+
+insertFile:
+INSERT OR IGNORE INTO files(id, account_id) VALUES (?, ?);
+
+insertVersion:
+INSERT OR IGNORE INTO file_versions(
+    id, account_id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectVersion:
+SELECT * FROM file_versions WHERE account_id = ? AND id = ?;
+
+selectVersionByContent:
+SELECT * FROM file_versions WHERE account_id = ? AND name = ? AND sha256 = ? ORDER BY created_at LIMIT 1;
+
+-- The newest version of every file, and whether its content can be fetched.
+selectFiles:
+SELECT v.*, EXISTS (
+    SELECT 1 FROM remote_objects o
+    WHERE o.account_id = v.account_id AND o.sha256 = v.sha256 AND o.size_bytes = v.size_bytes AND o.status = 'AVAILABLE'
+) AS is_available
+FROM files f
+JOIN file_versions v ON v.account_id = f.account_id AND v.id = (
+    SELECT n.id FROM file_versions n
+    WHERE n.account_id = f.account_id AND n.file_id = f.id
+    ORDER BY n.created_at DESC, n.id DESC LIMIT 1
+)
+WHERE f.account_id = ?
+ORDER BY v.created_at DESC, v.id;
+
+insertObject:
+INSERT OR IGNORE INTO remote_objects(account_id, ref, sha256, size_bytes, status, recorded_at)
+VALUES (?, ?, ?, ?, 'AVAILABLE', ?);
+
+-- Seeing an object again does not clear a failed integrity check.
+reviveObject:
+UPDATE remote_objects SET status = 'AVAILABLE' WHERE account_id = ? AND ref = ? AND status = 'MISSING';
+
+setObjectStatus:
+UPDATE remote_objects SET status = ? WHERE account_id = ? AND ref = ?;
+
+selectAvailableObjects:
+SELECT ref FROM remote_objects
+WHERE account_id = ? AND sha256 = ? AND size_bytes = ? AND status = 'AVAILABLE'
+ORDER BY recorded_at, ref;
+
+selectAvailableRecordedBefore:
+SELECT ref FROM remote_objects WHERE account_id = ? AND status = 'AVAILABLE' AND recorded_at < ?;
