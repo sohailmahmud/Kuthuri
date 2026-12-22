@@ -23,6 +23,9 @@ sqldelight {
     databases {
         create("KuthuriDatabase") {
             packageName = "app.kuthuri.database"
+            // One .db file per released schema version; verifySqlDelightMigration upgrades each and compares.
+            schemaOutputDirectory = file("src/commonMain/sqldelight/databases")
+            verifyMigrations = true
         }
     }
 }

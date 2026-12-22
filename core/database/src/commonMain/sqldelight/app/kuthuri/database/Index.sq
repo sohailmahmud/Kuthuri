@@ -20,8 +20,28 @@ CREATE TABLE accounts (
 CREATE TABLE files (
     id TEXT NOT NULL,
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    -- NULL is the top level.
+    folder_id TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    -- Lower-cased name and tags. Kept here because SQLite only folds ASCII.
+    search_text TEXT NOT NULL DEFAULT '',
+    -- Copies of the newest version's values, so listing and sorting need no join.
+    current_version_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'OTHER',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    -- Set while in the trash: the file or folder the user deleted, which may be a folder above this file.
+    trash_root TEXT,
+    -- 1 once deletion for good was requested.
+    purging INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, id)
 );
+
+CREATE INDEX files_by_name ON files(account_id, folder_id, name COLLATE NOCASE);
+CREATE INDEX files_by_date ON files(account_id, folder_id, added_at);
+CREATE INDEX files_by_size ON files(account_id, folder_id, size_bytes);
+CREATE INDEX files_by_trash ON files(account_id, trash_root);
 
 CREATE TABLE file_versions (
     id TEXT NOT NULL,
@@ -35,6 +55,10 @@ CREATE TABLE file_versions (
     created_at INTEGER NOT NULL,
     -- Not a foreign key: a version can arrive from a device this one knows nothing else about.
     device_id TEXT NOT NULL,
+    taken_at INTEGER,
+    width INTEGER,
+    height INTEGER,
+    duration_ms INTEGER,
     PRIMARY KEY (account_id, id),
     FOREIGN KEY (account_id, file_id) REFERENCES files(account_id, id) ON DELETE CASCADE
 );
@@ -74,33 +98,54 @@ setLastFullScan:
 UPDATE accounts SET last_full_scan_at = ? WHERE id = ?;
 
 insertFile:
-INSERT OR IGNORE INTO files(id, account_id) VALUES (?, ?);
+INSERT INTO files(id, account_id, folder_id, name, search_text, current_version_id, category, size_bytes, added_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+fileExists:
+SELECT EXISTS (SELECT 1 FROM files WHERE account_id = ? AND id = ?);
+
+-- Applies only if the given version is the newest.
+updateCurrentVersion:
+UPDATE files SET current_version_id = :versionId, category = :category, size_bytes = :size, added_at = :createdAt
+WHERE account_id = :accountId AND id = :id AND (added_at < :createdAt OR (added_at = :createdAt AND current_version_id < :versionId));
 
 insertVersion:
 INSERT OR IGNORE INTO file_versions(
-    id, account_id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    id, account_id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id,
+    taken_at, width, height, duration_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectVersion:
 SELECT * FROM file_versions WHERE account_id = ? AND id = ?;
 
 selectVersionByContent:
-SELECT * FROM file_versions WHERE account_id = ? AND name = ? AND sha256 = ? ORDER BY created_at LIMIT 1;
+SELECT v.* FROM file_versions v
+JOIN files f ON f.account_id = v.account_id AND f.id = v.file_id
+WHERE v.account_id = :accountId AND v.sha256 = :sha256 AND v.name = :name
+    AND f.folder_id IS :folderId AND f.trash_root IS NULL
+ORDER BY v.created_at LIMIT 1;
 
--- The newest version of every file, and whether its content can be fetched.
-selectFiles:
-SELECT v.*, EXISTS (
-    SELECT 1 FROM remote_objects o
-    WHERE o.account_id = v.account_id AND o.sha256 = v.sha256 AND o.size_bytes = v.size_bytes AND o.status = 'AVAILABLE'
-) AS is_available
-FROM files f
-JOIN file_versions v ON v.account_id = f.account_id AND v.id = (
-    SELECT n.id FROM file_versions n
-    WHERE n.account_id = f.account_id AND n.file_id = f.id
-    ORDER BY n.created_at DESC, n.id DESC LIMIT 1
-)
-WHERE f.account_id = ?
-ORDER BY v.created_at DESC, v.id;
+selectFilesToPurge:
+SELECT id FROM files WHERE account_id = ? AND purging = 1 ORDER BY id;
+
+selectObjectsOnlyUsedBy:
+SELECT o.* FROM remote_objects o
+WHERE o.account_id = :accountId
+    AND o.sha256 IN (SELECT sha256 FROM file_versions WHERE account_id = :accountId AND file_id = :fileId)
+    AND NOT EXISTS (
+        SELECT 1 FROM file_versions other
+        WHERE other.account_id = o.account_id AND other.sha256 = o.sha256 AND other.file_id != :fileId
+    );
+
+deleteObject:
+DELETE FROM remote_objects WHERE account_id = ? AND ref = ?;
+
+deleteFile:
+DELETE FROM files WHERE account_id = ? AND id = ?;
+
+-- A file this device is purging still has remote objects to delete, so it is kept until that is done.
+deleteFileUnlessPurging:
+DELETE FROM files WHERE account_id = ? AND id = ? AND purging = 0;
 
 insertObject:
 INSERT OR IGNORE INTO remote_objects(account_id, ref, sha256, size_bytes, status, recorded_at)

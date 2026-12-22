@@ -1,0 +1,83 @@
+-- Adds folders, tags, favourites, trash and media details. Existing files start at the top level.
+
+ALTER TABLE files ADD COLUMN folder_id TEXT;
+ALTER TABLE files ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE files ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE files ADD COLUMN current_version_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE files ADD COLUMN category TEXT NOT NULL DEFAULT 'OTHER';
+ALTER TABLE files ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN trash_root TEXT;
+ALTER TABLE files ADD COLUMN purging INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE file_versions ADD COLUMN taken_at INTEGER;
+ALTER TABLE file_versions ADD COLUMN width INTEGER;
+ALTER TABLE file_versions ADD COLUMN height INTEGER;
+ALTER TABLE file_versions ADD COLUMN duration_ms INTEGER;
+
+ALTER TABLE transfer_jobs ADD COLUMN folder_id TEXT;
+ALTER TABLE transfer_jobs ADD COLUMN taken_at INTEGER;
+ALTER TABLE transfer_jobs ADD COLUMN width INTEGER;
+ALTER TABLE transfer_jobs ADD COLUMN height INTEGER;
+ALTER TABLE transfer_jobs ADD COLUMN duration_ms INTEGER;
+
+UPDATE files SET current_version_id = (
+    SELECT v.id FROM file_versions v
+    WHERE v.account_id = files.account_id AND v.file_id = files.id
+    ORDER BY v.created_at DESC, v.id DESC LIMIT 1
+);
+
+UPDATE files SET
+    name = (SELECT v.name FROM file_versions v WHERE v.account_id = files.account_id AND v.id = files.current_version_id),
+    search_text = (SELECT lower(v.name) FROM file_versions v WHERE v.account_id = files.account_id AND v.id = files.current_version_id),
+    size_bytes = (SELECT v.size_bytes FROM file_versions v WHERE v.account_id = files.account_id AND v.id = files.current_version_id),
+    added_at = (SELECT v.created_at FROM file_versions v WHERE v.account_id = files.account_id AND v.id = files.current_version_id),
+    category = (
+        SELECT CASE
+            WHEN v.mime_type LIKE 'image/%' THEN 'IMAGE'
+            WHEN v.mime_type LIKE 'video/%' THEN 'VIDEO'
+            WHEN v.mime_type LIKE 'audio/%' THEN 'AUDIO'
+            WHEN v.mime_type LIKE 'text/%' OR v.mime_type IN ('application/pdf', 'application/msword', 'application/rtf')
+                OR v.mime_type LIKE 'application/vnd.ms-%'
+                OR v.mime_type LIKE 'application/vnd.openxmlformats-officedocument.%'
+                OR v.mime_type LIKE 'application/vnd.oasis.opendocument.%' THEN 'DOCUMENT'
+            ELSE 'OTHER'
+        END
+        FROM file_versions v WHERE v.account_id = files.account_id AND v.id = files.current_version_id
+    );
+
+CREATE INDEX files_by_name ON files(account_id, folder_id, name COLLATE NOCASE);
+CREATE INDEX files_by_date ON files(account_id, folder_id, added_at);
+CREATE INDEX files_by_size ON files(account_id, folder_id, size_bytes);
+CREATE INDEX files_by_trash ON files(account_id, trash_root);
+
+CREATE TABLE folders (
+    id TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    parent_id TEXT,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    trash_root TEXT,
+    PRIMARY KEY (account_id, id)
+);
+
+CREATE INDEX folders_by_name ON folders(account_id, parent_id, name COLLATE NOCASE);
+
+CREATE TABLE tags (
+    id TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    PRIMARY KEY (account_id, id)
+);
+
+CREATE TABLE file_tags (
+    account_id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    PRIMARY KEY (account_id, file_id, tag_id),
+    FOREIGN KEY (account_id, file_id) REFERENCES files(account_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id, tag_id) REFERENCES tags(account_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX file_tags_by_tag ON file_tags(account_id, tag_id);

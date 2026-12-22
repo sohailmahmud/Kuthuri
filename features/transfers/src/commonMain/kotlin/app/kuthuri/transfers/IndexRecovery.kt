@@ -1,12 +1,15 @@
 package app.kuthuri.transfers
 
 import app.kuthuri.domain.Account
+import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteRef
 import app.kuthuri.storage.ManifestKind
+import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageProvider
+import app.kuthuri.storage.Tombstone
 import kotlin.time.Clock
 
 data class RecoveryReport(val entries: Int, val newlyMissing: Int)
@@ -21,12 +24,15 @@ class IndexRecovery(
         val startedAt = clock.now()
         val seen = mutableSetOf<RemoteRef>()
         val batch = mutableListOf<RemoteEntry>()
+        // Entries arrive newest first and a file is deleted after it is stored, so a tombstone always comes earlier.
+        val deleted = mutableSetOf<FileId>()
 
         suspend fun flush() {
             index.record(
                 accountId = account.id,
-                versions = batch.map { it.manifest.version },
+                versions = batch.mapNotNull { (it.manifest as? ObjectManifest)?.version }.filter { it.fileId !in deleted },
                 objects = batch.mapNotNull { it.toRemoteObject() },
+                deleted = batch.mapNotNull { (it.manifest as? Tombstone)?.fileId }.toSet(),
                 now = clock.now(),
             )
             batch.clear()
@@ -35,6 +41,7 @@ class IndexRecovery(
         provider.enumerate(account.containerRef).collect { entry ->
             seen += entry.ref
             batch += entry
+            (entry.manifest as? Tombstone)?.let { deleted += it.fileId }
             if (batch.size == BATCH_SIZE) flush()
         }
         flush()
@@ -51,8 +58,5 @@ class IndexRecovery(
 }
 
 internal fun RemoteEntry.toRemoteObject(): RemoteObject? =
-    if (manifest.kind == ManifestKind.OBJECT) {
-        RemoteObject(ref, manifest.version.hash, manifest.version.sizeBytes)
-    } else {
-        null
-    }
+    (manifest as? ObjectManifest)?.takeIf { it.kind == ManifestKind.OBJECT }
+        ?.let { RemoteObject(ref, it.version.hash, it.version.sizeBytes) }

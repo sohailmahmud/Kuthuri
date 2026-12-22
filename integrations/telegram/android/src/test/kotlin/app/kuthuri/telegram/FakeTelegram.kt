@@ -110,7 +110,8 @@ internal class FakeTelegram : TdClientFactory {
         }
         is TdApi.DeleteMessages -> TdApi.Ok().also { messages.removeAll { it.id in request.messageIds } }
         is TdApi.DownloadFile -> messages.firstNotNullOf { m ->
-            (m.content as? TdApi.MessageDocument)?.document?.document?.takeIf { it.id == request.fileId }
+            val document = (m.content as? TdApi.MessageDocument)?.document
+            listOfNotNull(document?.document, document?.thumbnail?.file).find { it.id == request.fileId }
         }
         else -> TdApi.Ok()
     }
@@ -123,18 +124,23 @@ internal class FakeTelegram : TdClientFactory {
     private fun stored(input: TdApi.InputMessageContent): TdApi.MessageContent = when (input) {
         is TdApi.InputMessageDocument -> {
             val path = (input.document as TdApi.InputFileLocal).path
-            val file = TdApi.File().apply {
-                id = nextId++.toInt()
-                size = File(path).length()
-                local = TdApi.LocalFile().apply {
-                    this.path = path
-                    isDownloadingCompleted = true
-                }
-                remote = TdApi.RemoteFile()
+            val file = file(path)
+            val thumbnail = input.thumbnail?.let {
+                TdApi.Thumbnail(null, 0, 0, file((it.thumbnail as TdApi.InputFileLocal).path))
             }
-            TdApi.MessageDocument(TdApi.Document(File(path).name, "", null, null, file), input.caption)
+            TdApi.MessageDocument(TdApi.Document(File(path).name, "", null, thumbnail, file), input.caption)
         }
         is TdApi.InputMessageText -> TdApi.MessageText(input.text, null, null)
         else -> error("Unexpected content")
+    }
+
+    private fun file(path: String) = TdApi.File().apply {
+        id = nextId++.toInt()
+        size = File(path).length()
+        local = TdApi.LocalFile().apply {
+            this.path = path
+            isDownloadingCompleted = true
+        }
+        remote = TdApi.RemoteFile()
     }
 }

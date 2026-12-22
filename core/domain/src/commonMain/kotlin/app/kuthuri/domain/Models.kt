@@ -1,6 +1,7 @@
 package app.kuthuri.domain
 
 import kotlin.jvm.JvmInline
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 @JvmInline value class AccountId(val value: String)
@@ -43,9 +44,16 @@ data class FileVersion(
     val modifiedAt: Instant?,
     val createdAt: Instant,
     val deviceId: DeviceId,
+    val media: MediaInfo? = null,
 )
 
-data class StoredFile(val version: FileVersion, val isAvailable: Boolean)
+/** Facts read from inside a photo or video. */
+data class MediaInfo(
+    val takenAt: Instant? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val duration: Duration? = null,
+)
 
 data class RemoteObject(val ref: RemoteRef, val hash: ContentHash, val sizeBytes: Long)
 

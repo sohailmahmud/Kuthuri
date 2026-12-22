@@ -1,6 +1,7 @@
 package app.kuthuri.transfers
 
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.storage.Manifest
 import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
@@ -19,14 +20,20 @@ import okio.Path.Companion.toPath
 
 /** In-memory remote store shared by any number of simulated devices. */
 class FakeCloud(private val clock: Clock) {
-    class Stored(val ref: RemoteRef, val text: String, var content: ByteString?, val at: Instant)
+    class Stored(
+        val ref: RemoteRef,
+        val text: String,
+        val content: ByteString?,
+        val at: Instant,
+        val preview: ByteString?,
+    )
 
     val messages = mutableListOf<Stored>()
     private var nextId = 1
 
-    fun put(manifest: ObjectManifest, content: ByteString?): RemoteRef {
+    fun put(manifest: Manifest, content: ByteString?, preview: ByteString? = null): RemoteRef {
         val ref = RemoteRef("fake:${nextId++}")
-        messages += Stored(ref, ManifestCodec.encode(manifest), content, clock.now())
+        messages += Stored(ref, ManifestCodec.encode(manifest), content, clock.now(), preview)
         return ref
     }
 }
@@ -52,17 +59,22 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
         containerRef: String,
         file: Path,
         manifest: ObjectManifest,
+        preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef {
         uploads++
         beforeUpload(uploads)
         onProgress(1)
-        val ref = cloud.put(manifest, fs.read(file) { readByteString() })
+        val ref = cloud.put(
+            manifest,
+            fs.read(file) { readByteString() },
+            preview?.let { path -> fs.read(path) { readByteString() } },
+        )
         afterUpload()
         return ref
     }
 
-    override suspend fun publish(containerRef: String, manifest: ObjectManifest) = cloud.put(manifest, null)
+    override suspend fun publish(containerRef: String, manifest: Manifest) = cloud.put(manifest, null)
 
     override suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path {
         val content = cloud.messages.find { it.ref == ref }?.content ?: throw StorageException.NotFound("gone")
@@ -81,9 +93,21 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
     override suspend fun releaseDownload(ref: RemoteRef) =
         fs.delete("/cache/${ref.value.substringAfter(':')}".toPath())
 
+    override suspend fun preview(ref: RemoteRef): Path? {
+        val content = cloud.messages.find { it.ref == ref }?.preview ?: return null
+        val path = "/cache/preview-${ref.value.substringAfter(':')}".toPath()
+        fs.createDirectories(path.parent!!)
+        fs.write(path) { write(content) }
+        return path
+    }
+
     override suspend fun exists(ref: RemoteRef) = cloud.messages.any { it.ref == ref }
 
+    /** Runs before each deletion; throw to fail it. */
+    var beforeDelete: () -> Unit = {}
+
     override suspend fun delete(ref: RemoteRef) {
+        beforeDelete()
         cloud.messages.removeAll { it.ref == ref }
     }
 

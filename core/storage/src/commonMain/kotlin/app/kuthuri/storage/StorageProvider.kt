@@ -8,7 +8,7 @@ import okio.Path
 
 data class StorageContainer(val accountKey: String, val ref: String)
 
-data class RemoteEntry(val ref: RemoteRef, val manifest: ObjectManifest, val uploadedAt: Instant)
+data class RemoteEntry(val ref: RemoteRef, val manifest: Manifest, val uploadedAt: Instant)
 
 /**
  * Remote storage. Every operation throws [StorageException] on failure.
@@ -25,21 +25,26 @@ interface StorageProvider {
      */
     suspend fun connect(knownContainer: suspend (accountKey: String) -> String?): StorageContainer
 
+    /** [preview] is a small JPEG shown in place of the content, if there is one. */
     suspend fun upload(
         containerRef: String,
         file: Path,
         manifest: ObjectManifest,
+        preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef
 
     /** Stores a manifest with no content of its own. */
-    suspend fun publish(containerRef: String, manifest: ObjectManifest): RemoteRef
+    suspend fun publish(containerRef: String, manifest: Manifest): RemoteRef
 
     /** Fetches content into the provider's cache, resuming a partial download when possible. */
     suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path
 
     /** Drops the cached copy made by [download]. */
     suspend fun releaseDownload(ref: RemoteRef)
+
+    /** Fetches the object's preview image into the provider's cache, or returns null if it has none. */
+    suspend fun preview(ref: RemoteRef): Path?
 
     suspend fun exists(ref: RemoteRef): Boolean
 

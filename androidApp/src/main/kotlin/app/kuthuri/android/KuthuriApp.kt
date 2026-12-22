@@ -2,16 +2,22 @@ package app.kuthuri.android
 
 import android.app.Application
 import android.os.Build
+import app.cash.sqldelight.db.SqlDriver
+import app.kuthuri.database.KuthuriDatabase
+import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
-import app.kuthuri.database.openAndroidDatabase
+import app.kuthuri.database.openAndroidDriver
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.FileIndex
+import app.kuthuri.domain.FileLibrary
 import app.kuthuri.domain.TransferStore
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.telegram.TelegramConfig
 import app.kuthuri.telegram.TelegramSession
 import app.kuthuri.telegram.TelegramStorageProvider
 import app.kuthuri.transfers.IndexRecovery
+import app.kuthuri.transfers.MediaInspector
+import app.kuthuri.transfers.PreviewStore
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
 import app.kuthuri.transfers.TransferEngine
@@ -73,8 +79,15 @@ internal val appModule = module {
         )
     } binds arrayOf(AuthGateway::class)
     single<StorageProvider> { TelegramStorageProvider(get()) }
-    single { SqlIndexStore(openAndroidDatabase(androidContext()), Dispatchers.IO) } binds
-        arrayOf(FileIndex::class, TransferStore::class)
+    single<SqlDriver> { openAndroidDriver(androidContext()) }
+    single { KuthuriDatabase(get()) }
+    single { SqlIndexStore(get(), Dispatchers.IO) } binds arrayOf(FileIndex::class, TransferStore::class)
+    single<FileLibrary> { SqlFileLibrary(get(), get(), Dispatchers.IO) }
+    single<MediaInspector> { AndroidMediaInspector() }
+    single {
+        val directory = androidContext().noBackupFilesDir.toOkioPath() / "previews"
+        PreviewStore(get(), get(), FileSystem.SYSTEM, directory, Dispatchers.IO)
+    }
     single { IndexRecovery(get(), get(), get()) }
     single { StorageCoordinator(get(), get(), get(), get(), get()) }
     single {
@@ -83,6 +96,9 @@ internal val appModule = module {
             provider = get(),
             index = get(),
             transfers = get(),
+            recovery = get(),
+            previews = get(),
+            inspector = get(),
             fileSystem = FileSystem.SYSTEM,
             stagingDir = files / "staging",
             restoreDir = files / "restored",
@@ -92,7 +108,7 @@ internal val appModule = module {
         )
     }
     viewModel { SignInViewModel(get()) }
-    viewModel { HomeViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get()) }
+    viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get()) }
 }
 
 private fun deviceName() = "${Build.MANUFACTURER} ${Build.MODEL}"

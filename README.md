@@ -3,8 +3,10 @@
 A personal cloud for Android that keeps files in a private channel in your own Telegram account. No application
 server. Shared logic is Kotlin Multiplatform so that iOS can follow.
 
-**Status:** Milestone 01, the storage engine: sign in, upload, restore with SHA-256 verification, duplicate
-prevention, index recovery on another device, and resumable transfers.
+**Status:** The storage engine (sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on
+another device) and file management (folders, move and copy, search, filters, previews, favorites, tags, trash).
+
+Folders, tags, favorites and renames are kept only on the device until synchronization is built.
 
 ## Build
 
@@ -27,7 +29,7 @@ Needs JDK 21 and Android SDK platforms 37.0 and 37.1.
 ## Test
 
 ```bash
-./gradlew :core:storage:jvmTest :features:transfers:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
+./gradlew :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
 ```
 
 These need no device or account. `NativeTdlibTest` is skipped unless given a desktop build of TDLib, and
@@ -45,8 +47,8 @@ Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 |---|---|
 | `core/domain` | Entities and repository contracts |
 | `core/storage` | Storage provider contract, manifest format, hashing |
-| `core/database` | SQLDelight index and transfer queue |
-| `features/transfers` | Transfer engine, index recovery, connection to storage |
+| `core/database` | SQLDelight index, folders and tags, transfer queue, migrations |
+| `features/transfers` | Transfer engine, index recovery, previews, connection to storage |
 | `integrations/telegram/android` | TDLib session and storage provider |
 | `androidApp` | Compose UI, WorkManager, Keystore |
 

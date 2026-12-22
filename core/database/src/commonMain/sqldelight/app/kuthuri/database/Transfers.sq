@@ -18,7 +18,12 @@ CREATE TABLE transfer_jobs (
     started_at INTEGER,
     created_at INTEGER NOT NULL,
     outcome TEXT,
-    last_error TEXT
+    last_error TEXT,
+    folder_id TEXT,
+    taken_at INTEGER,
+    width INTEGER,
+    height INTEGER,
+    duration_ms INTEGER
 );
 
 CREATE INDEX transfer_jobs_by_state ON transfer_jobs(account_id, state, created_at);

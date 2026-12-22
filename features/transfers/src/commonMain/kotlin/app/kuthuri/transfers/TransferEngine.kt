@@ -2,11 +2,14 @@ package app.kuthuri.transfers
 
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.AccountId
+import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileVersion
+import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.JobId
+import app.kuthuri.domain.MediaInfo
 import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteObjectStatus
 import app.kuthuri.domain.RemoteRef
@@ -21,6 +24,7 @@ import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
+import app.kuthuri.storage.Tombstone
 import app.kuthuri.storage.copyHashing
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -81,6 +85,9 @@ class TransferEngine(
     private val provider: StorageProvider,
     private val index: FileIndex,
     private val transfers: TransferStore,
+    private val recovery: IndexRecovery,
+    private val previews: PreviewStore,
+    private val inspector: MediaInspector,
     private val fileSystem: FileSystem,
     private val stagingDir: Path,
     private val restoreDir: Path,
@@ -94,10 +101,17 @@ class TransferEngine(
 
     /** Held while staging, so clean-up cannot take a staged file that has no job yet. */
     private val stagingLock = Mutex()
+
+    /** A scan that overlapped a deletion could index the deleted file again from what it read before. */
+    private val scanLock = Mutex()
     private val active = MutableStateFlow<Active?>(null)
 
     /** Copies [source] into staging and queues it. Works offline. */
-    suspend fun enqueueUpload(accountId: AccountId, source: UploadSource): JobId = stagingLock.withLock {
+    suspend fun enqueueUpload(
+        accountId: AccountId,
+        source: UploadSource,
+        folderId: FolderId? = null,
+    ): JobId = stagingLock.withLock {
         val jobId = Uuid.random().toString()
         val dir = stagingDir / jobId
         try {
@@ -110,6 +124,7 @@ class TransferEngine(
             if (copy.sizeBytes > provider.maxObjectBytes) {
                 throw StorageException.Rejected("File is larger than the storage provider allows")
             }
+            val media = withContext(io) { inspect(staged, source.mimeType, copy.hash) }
             val now = clock.now()
             val version = FileVersion(
                 id = VersionId(Uuid.random().toString()),
@@ -121,8 +136,9 @@ class TransferEngine(
                 modifiedAt = source.modifiedAt,
                 createdAt = now,
                 deviceId = localDevice(),
+                media = media,
             )
-            transfers.add(newJob(jobId, accountId, TransferDirection.UPLOAD, version, staged, now))
+            transfers.add(newJob(jobId, accountId, TransferDirection.UPLOAD, version, staged.toString(), now, folderId))
             JobId(jobId)
         } catch (e: Throwable) {
             withContext(NonCancellable + io) { deleteQuietly(dir) }
@@ -130,12 +146,36 @@ class TransferEngine(
         }
     }
 
+    /** Media details are optional extras, so a file nothing can read is still stored. */
+    private fun inspect(file: Path, mimeType: String, hash: ContentHash): MediaInfo? {
+        val preview = previews.pathFor(hash)
+        fileSystem.createDirectories(preview.parent!!)
+        return inspector.inspect(file, mimeType, preview)
+    }
+
+    /**
+     * Queues a copy of a stored file, named [name], in [folderId]. The content is shared, so only a reference is sent.
+     */
+    suspend fun enqueueCopy(accountId: AccountId, source: FileVersion, name: String, folderId: FolderId?): JobId {
+        val id = Uuid.random().toString()
+        val now = clock.now()
+        val version = source.copy(
+            id = VersionId(Uuid.random().toString()),
+            fileId = FileId(Uuid.random().toString()),
+            name = name,
+            createdAt = now,
+            deviceId = localDevice(),
+        )
+        transfers.add(newJob(id, accountId, TransferDirection.UPLOAD, version, localPath = "", now, folderId))
+        return JobId(id)
+    }
+
     suspend fun enqueueRestore(accountId: AccountId, versionId: VersionId): JobId {
         val version = index.findVersion(accountId, versionId)
             ?: throw StorageException.NotFound("This file is not in the index")
         val id = Uuid.random().toString()
         transfers.add(
-            newJob(id, accountId, TransferDirection.RESTORE, version, restoreDir / id / "content", clock.now()),
+            newJob(id, accountId, TransferDirection.RESTORE, version, (restoreDir / id / "content").toString(), clock.now()),
         )
         return JobId(id)
     }
@@ -146,6 +186,9 @@ class TransferEngine(
         // A running job removes its own files once it has stopped using them.
         if (running != null) running.coroutine.cancel() else transfers.find(id)?.let { discardLocalFiles(it) }
     }
+
+    /** Reads the whole remote store again, picking up other devices' changes and noticing lost content. */
+    suspend fun rescan(account: Account): RecoveryReport = scanLock.withLock { recovery.run(account) }
 
     suspend fun retry(id: JobId) = transfers.retry(id)
 
@@ -158,7 +201,38 @@ class TransferEngine(
     suspend fun drain(account: Account): DrainResult = drainLock.withLock {
         transfers.requeueInterrupted()
         removeOrphanedStaging()
-        runQueue(account)
+        val result = runQueue(account)
+        if (result == DrainResult.Finished) purge(account) else result
+    }
+
+    /**
+     * Deletes the remote side of files the user removed for good. Holding [drainLock] keeps uploads from starting to
+     * reuse an object while it is being deleted.
+     */
+    private suspend fun purge(account: Account): DrainResult = scanLock.withLock {
+        val files = index.filesToPurge(account.id)
+        if (files.isEmpty()) return DrainResult.Finished
+        try {
+            // Another device may have begun sharing this content, and deleting it would destroy that file too.
+            recovery.run(account)
+            for (fileId in files) {
+                // The tombstone goes first: if this is cut short, the file must stay deleted everywhere.
+                provider.publish(account.containerRef, Tombstone(fileId, clock.now(), localDevice()))
+                for (remote in index.objectsOnlyUsedBy(account.id, fileId)) {
+                    provider.delete(remote.ref)
+                    index.forgetObject(account.id, remote.ref)
+                    withContext(io) { deleteQuietly(previews.pathFor(remote.hash)) }
+                }
+                index.forgetFile(account.id, fileId)
+            }
+            DrainResult.Finished
+        } catch (_: StorageException.Unauthorized) {
+            DrainResult.SignedOut
+        } catch (e: StorageException.RateLimited) {
+            DrainResult.RetryLater(e.retryAfter)
+        } catch (_: StorageException) {
+            DrainResult.RetryLater(PURGE_RETRY)
+        }
     }
 
     private suspend fun runQueue(account: Account): DrainResult {
@@ -215,16 +289,17 @@ class TransferEngine(
     }
 
     private suspend fun upload(account: Account, job: TransferJob) {
-        val staged = job.localPath.toPath()
+        val isCopy = job.localPath.isEmpty()
         // Re-sending a known file under its existing identity repairs it if its content went missing.
-        val existing = index.findVersion(account.id, job.version.name, job.version.hash)
+        val existing =
+            if (isCopy) null else index.findVersion(account.id, job.folderId, job.version.name, job.version.hash)
         val version = existing ?: job.version
 
         val previousAttempt = job.startedAt?.let { findPublished(account, version.id, since = it) }
         if (previousAttempt != null) {
             val remote = previousAttempt.toRemoteObject()
             val outcome = if (remote != null) TransferOutcome.UPLOADED else TransferOutcome.REFERENCED
-            finish(job, outcome, previousAttempt.manifest.version, remote)
+            finish(job, outcome, version, remote)
             return
         }
 
@@ -238,6 +313,8 @@ class TransferEngine(
             return
         }
 
+        if (isCopy) throw StorageException.NotFound("The content of this file is no longer stored")
+        val staged = job.localPath.toPath()
         if (!withContext(io) { fileSystem.exists(staged) }) {
             throw StorageException.Rejected("The staged copy was removed; add the file again")
         }
@@ -245,6 +322,7 @@ class TransferEngine(
             containerRef = account.containerRef,
             file = staged,
             manifest = ObjectManifest(ManifestKind.OBJECT, version),
+            preview = previews.pathFor(version.hash).takeIf { withContext(io) { fileSystem.exists(it) } },
             onProgress = progressRecorder(job.id),
         )
         finish(job, TransferOutcome.UPLOADED, version, RemoteObject(ref, version.hash, version.sizeBytes))
@@ -256,7 +334,7 @@ class TransferEngine(
     private suspend fun findPublished(account: Account, id: VersionId, since: Instant): RemoteEntry? =
         provider.enumerate(account.containerRef)
             .takeWhile { it.uploadedAt >= since - CLOCK_SKEW }
-            .firstOrNull { it.manifest.version.id == id }
+            .firstOrNull { (it.manifest as? ObjectManifest)?.version?.id == id }
 
     private suspend fun hasUsableObject(account: Account, version: FileVersion): Boolean =
         index.findAvailableObjects(account.id, version.hash, version.sizeBytes).any { ref ->
@@ -328,12 +406,12 @@ class TransferEngine(
     private suspend fun localDevice(): DeviceId = index.localDevice(deviceName, clock.now())
 
     private suspend fun discardLocalFiles(job: TransferJob) = withContext(io) {
-        deleteQuietly(job.localPath.toPath().parent!!)
+        if (job.localPath.isNotEmpty()) deleteQuietly(job.localPath.toPath().parent!!)
     }
 
     /** Staging directories without a job come from a process killed while copying. */
     private suspend fun removeOrphanedStaging() = stagingLock.withLock {
-        val inUse = transfers.unfinishedLocalPaths().map { it.toPath().parent }.toSet()
+        val inUse = transfers.unfinishedLocalPaths().filter { it.isNotEmpty() }.map { it.toPath().parent }.toSet()
         withContext(io) {
             fileSystem.listOrNull(stagingDir).orEmpty().filter { it !in inUse }.forEach { deleteQuietly(it) }
         }
@@ -352,21 +430,23 @@ class TransferEngine(
         accountId: AccountId,
         direction: TransferDirection,
         version: FileVersion,
-        path: Path,
+        localPath: String,
         now: Instant,
+        folderId: FolderId? = null,
     ) = TransferJob(
         id = JobId(id),
         accountId = accountId,
         direction = direction,
         state = TransferState.QUEUED,
         version = version,
-        localPath = path.toString(),
+        localPath = localPath,
         bytesDone = 0,
         attempts = 0,
         startedAt = null,
         createdAt = now,
         outcome = null,
         lastError = null,
+        folderId = folderId,
     )
 
     private companion object {
@@ -375,6 +455,7 @@ class TransferEngine(
         val FIRST_BACKOFF = 2.seconds
         val MAX_INLINE_WAIT = 1.minutes
         val CLOCK_SKEW = 1.days
+        val PURGE_RETRY = 15.minutes
         val PROGRESS_INTERVAL = 500.milliseconds
 
         /** Providers may show the local file name remotely, so it is kept whenever it is a safe path segment. */

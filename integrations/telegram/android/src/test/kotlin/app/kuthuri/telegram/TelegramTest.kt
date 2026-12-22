@@ -10,6 +10,7 @@ import app.kuthuri.domain.VersionId
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.StorageException
+import app.kuthuri.storage.Tombstone
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -17,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -28,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Path
 import okio.Path.Companion.toOkioPath
 import org.drinkless.tdlib.TdApi
 
@@ -67,8 +70,8 @@ class TelegramTest {
         session.state.first { it is AuthState.Ready }
     }
 
-    private suspend fun upload(manifest: ObjectManifest = manifest()) =
-        provider.upload(telegram.channels.first().chatId.toString(), content.toOkioPath(), manifest) {}
+    private suspend fun upload(manifest: ObjectManifest = manifest(), preview: Path? = null) =
+        provider.upload(telegram.channels.first().chatId.toString(), content.toOkioPath(), manifest, preview) {}
 
     private suspend fun connect() = provider.connect { null }
 
@@ -153,12 +156,17 @@ class TelegramTest {
         val foreign = TdApi.FormattedText("hi", emptyArray())
         telegram.messages += telegram.message(900, TdApi.MessageText(foreign, null, null))
         val third = manifest()
-        upload(third)
+        upload(third, preview = File(directory, "small.jpg").apply { writeText("small") }.toOkioPath())
+        val tombstone = Tombstone(first.version.fileId, Instant.fromEpochMilliseconds(9), first.version.deviceId)
+        provider.publish(container.ref, tombstone)
 
         // The fake serves two messages per page, so this also covers paging.
         val entries = provider.enumerate(container.ref).toList()
-        assertEquals(setOf(third, reference, first), entries.map { it.manifest }.toSet())
+        assertEquals(setOf(tombstone, third, reference, first), entries.map { it.manifest }.toSet())
         assertEquals(content.path, provider.download(ref) {}.toString())
+        assertNull(provider.preview(ref))
+        val withPreview = entries.first { it.manifest == third }.ref
+        assertEquals(File(directory, "small.jpg").path, provider.preview(withPreview).toString())
         assertTrue(provider.exists(ref))
         provider.delete(ref)
         assertFalse(provider.exists(ref))

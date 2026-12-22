@@ -23,7 +23,7 @@ data class TransferJob(
     val direction: TransferDirection,
     val state: TransferState,
     val version: FileVersion,
-    /** Staged copy for an upload; destination for a restore. */
+    /** Staged copy for an upload; destination for a restore; empty for a copy of content that is already stored. */
     val localPath: String,
     val bytesDone: Long,
     val attempts: Int,
@@ -32,4 +32,6 @@ data class TransferJob(
     val createdAt: Instant,
     val outcome: TransferOutcome?,
     val lastError: String?,
+    /** Where a new file is placed, or null for the top level. */
+    val folderId: FolderId? = null,
 )

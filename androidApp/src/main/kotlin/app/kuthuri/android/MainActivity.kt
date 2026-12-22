@@ -81,7 +81,7 @@ private fun Root(auth: AuthGateway = koinInject(), coordinator: StorageCoordinat
             }
             is StorageStatus.Ready -> {
                 RequestNotifications()
-                HomeScreen()
+                ExplorerScreen()
             }
         }
         else -> SignInScreen(Modifier.safeDrawingPadding())

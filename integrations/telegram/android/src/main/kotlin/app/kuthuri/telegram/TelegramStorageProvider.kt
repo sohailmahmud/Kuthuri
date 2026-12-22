@@ -1,6 +1,7 @@
 package app.kuthuri.telegram
 
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.storage.Manifest
 import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
@@ -24,7 +25,7 @@ import org.drinkless.tdlib.TdApi
 
 /**
  * Stores objects as documents in a private channel owned by the signed-in user. Each message's text is its
- * [ObjectManifest]. See docs/telegram/storage-format.md.
+ * [Manifest]. See docs/telegram/storage-format.md.
  */
 class TelegramStorageProvider(private val session: TelegramSession) : StorageProvider {
     override val id = "telegram"
@@ -95,11 +96,13 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         containerRef: String,
         file: Path,
         manifest: ObjectManifest,
+        preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef {
         val content = TdApi.InputMessageDocument(
             TdApi.InputFileLocal(file.toString()),
-            null,
+            // Zero means that the size is not known, which Telegram accepts.
+            preview?.let { TdApi.InputThumbnail(TdApi.InputFileLocal(it.toString()), 0, 0) },
             // Otherwise Telegram may turn media into a video or animation message.
             true,
             TdApi.FormattedText(ManifestCodec.encode(manifest), emptyArray()),
@@ -107,7 +110,7 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         return store(containerRef, manifest, content, onProgress)
     }
 
-    override suspend fun publish(containerRef: String, manifest: ObjectManifest): RemoteRef {
+    override suspend fun publish(containerRef: String, manifest: Manifest): RemoteRef {
         val content = TdApi.InputMessageText(
             TdApi.FormattedText(ManifestCodec.encode(manifest), emptyArray()),
             TdApi.LinkPreviewOptions().apply { isDisabled = true },
@@ -118,7 +121,7 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
 
     private suspend fun store(
         containerRef: String,
-        manifest: ObjectManifest,
+        manifest: Manifest,
         content: TdApi.InputMessageContent,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef {
@@ -181,7 +184,7 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
     override suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path {
         val td = session.connection()
         // Fetched anew each time because Telegram's file references expire.
-        val fileId = document(td, ref).id
+        val fileId = document(td, ref).document.id
         return td.withUpdates { updates ->
             coroutineScope {
                 val progress = launch {
@@ -214,16 +217,23 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
     override suspend fun releaseDownload(ref: RemoteRef) {
         val td = session.connection()
         try {
-            td.send(TdApi.DeleteFile(document(td, ref).id))
+            td.send(TdApi.DeleteFile(document(td, ref).document.id))
         } catch (_: StorageException.NotFound) {
             // Nothing cached for a message that no longer exists.
         }
     }
 
-    private suspend fun document(td: TdConnection, ref: RemoteRef): TdApi.File {
+    override suspend fun preview(ref: RemoteRef): Path? {
+        val td = session.connection()
+        val file = document(td, ref).thumbnail?.file ?: return null
+        val local = td.send(TdApi.DownloadFile(file.id, 1, 0, 0, true)).local
+        return local.takeIf { it.isDownloadingCompleted }?.path?.toPath()
+    }
+
+    private suspend fun document(td: TdConnection, ref: RemoteRef): TdApi.Document {
         val (chatId, messageId) = parse(ref)
         val content = td.send(TdApi.GetMessage(chatId, messageId)).content
-        return (content as? TdApi.MessageDocument)?.document?.document
+        return (content as? TdApi.MessageDocument)?.document
             ?: throw StorageException.NotFound("The stored message no longer holds a file")
     }
 
@@ -256,12 +266,16 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         val body = content
         val manifest = when (body) {
             is TdApi.MessageDocument -> ManifestCodec.decode(body.caption.text)
-                ?.takeIf { it.kind == ManifestKind.OBJECT && it.version.sizeBytes == body.document.document.size }
-            is TdApi.MessageText -> ManifestCodec.decode(body.text.text)?.takeIf { it.kind == ManifestKind.REFERENCE }
+                ?.takeIf { it.isObjectOf(body.document.document.size) }
+            is TdApi.MessageText -> ManifestCodec.decode(body.text.text)
+                ?.takeIf { it !is ObjectManifest || it.kind == ManifestKind.REFERENCE }
             else -> null
         } ?: return null
         return RemoteEntry(RemoteRef("$chatId/$id"), manifest, Instant.fromEpochSeconds(date.toLong()))
     }
+
+    private fun Manifest.isObjectOf(size: Long) =
+        this is ObjectManifest && kind == ManifestKind.OBJECT && version.sizeBytes == size
 
     private fun parse(ref: RemoteRef): Pair<Long, Long> {
         val parts = ref.value.split('/').mapNotNull { it.toLongOrNull() }

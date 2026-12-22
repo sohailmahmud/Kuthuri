@@ -2,10 +2,11 @@ package app.kuthuri.database
 
 import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
+import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 
-fun openAndroidDatabase(context: Context): KuthuriDatabase {
-    val driver = AndroidSqliteDriver(
+fun openAndroidDriver(context: Context): SqlDriver =
+    AndroidSqliteDriver(
         schema = KuthuriDatabase.Schema,
         context = context,
         name = "index.db",
@@ -15,5 +16,3 @@ fun openAndroidDatabase(context: Context): KuthuriDatabase {
             }
         },
     )
-    return KuthuriDatabase(driver)
-}

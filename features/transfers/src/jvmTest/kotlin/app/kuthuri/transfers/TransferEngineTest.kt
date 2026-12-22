@@ -2,12 +2,18 @@ package app.kuthuri.transfers
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.kuthuri.database.KuthuriDatabase
+import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
+import app.kuthuri.domain.FileEntry
+import app.kuthuri.domain.FileQuery
+import app.kuthuri.domain.FileScope
+import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.JobId
-import app.kuthuri.domain.StoredFile
+import app.kuthuri.domain.MediaInfo
+import app.kuthuri.domain.Selection
 import app.kuthuri.domain.TransferOutcome
 import app.kuthuri.domain.TransferState
 import app.kuthuri.storage.StorageException
@@ -64,31 +70,53 @@ class TransferEngineTest {
             JdbcSqliteDriver.IN_MEMORY,
             Properties().apply { put("foreign_keys", "true") },
         ).also { KuthuriDatabase.Schema.create(it) }
-        val store = SqlIndexStore(KuthuriDatabase(driver), dispatcher)
+        private val db = KuthuriDatabase(driver)
+        val store = SqlIndexStore(db, dispatcher)
+        val library = SqlFileLibrary(db, driver, dispatcher)
         val provider = FakeProvider(cloud, fs)
         val recovery = IndexRecovery(provider, store, clock)
+        val previews = PreviewStore(provider, store, fs, "/previews".toPath(), dispatcher)
+
+        /** Pretends that text starting with "img" is a picture. */
+        private val inspector = MediaInspector { file, _, preview ->
+            val text = fs.read(file) { readUtf8() }
+            if (text.startsWith("img")) {
+                fs.write(preview) { writeUtf8("preview of $text") }
+                MediaInfo(width = 4, height = 3)
+            } else {
+                null
+            }
+        }
         var engine = newEngine()
 
         /** What a process restart leaves: the database and files, but no in-memory state. */
         fun newEngine() = TransferEngine(
-            provider, store, store, fs, "/staging".toPath(), "/restored".toPath(), "test", clock, dispatcher,
+            provider, store, store, recovery, previews, inspector, fs, "/staging".toPath(), "/restored".toPath(), "test", clock, dispatcher,
         )
 
         suspend fun account(): Account = store.saveAccount("fake", "user", "box", clock.now())
 
-        suspend fun add(name: String, content: String): JobId = engine.enqueueUpload(
+        suspend fun add(name: String, content: String, folder: FolderId? = null): JobId = engine.enqueueUpload(
             account().id,
             UploadSource(name, "text/plain", null) { Buffer().writeUtf8(content) },
+            folder,
         )
 
-        suspend fun upload(name: String, content: String): JobId =
-            add(name, content).also { engine.drain(account()) }
+        suspend fun upload(name: String, content: String, folder: FolderId? = null): JobId =
+            add(name, content, folder).also { engine.drain(account()) }
 
         suspend fun job(id: JobId) = assertNotNull(store.find(id))
 
-        suspend fun files(): List<StoredFile> = store.observeFiles(account().id).first()
+        suspend fun files(scope: FileScope = FileScope.Everywhere): List<FileEntry> =
+            library.observeFiles(account().id, FileQuery(scope, limit = 100)).first()
 
-        suspend fun restore(file: StoredFile): JobId =
+        suspend fun deleteForGood(vararg files: FileEntry) {
+            val items = Selection(files.map { it.id }.toSet())
+            library.trash(account().id, items)
+            library.requestPurge(account().id, items)
+        }
+
+        suspend fun restore(file: FileEntry): JobId =
             engine.enqueueRestore(account().id, file.version.id).also { engine.drain(account()) }
 
         suspend fun restoredText(id: JobId): String = fs.read(job(id).localPath.toPath()) { readUtf8() }
@@ -321,6 +349,125 @@ class TransferEngineTest {
         auth.state.value = AuthState.WaitPhoneNumber(sessionWasRevoked = true)
         coordinator.status.first { it is StorageStatus.SignedOut }
         assertEquals("x", b.files().single().version.name)
+    }
+
+    @Test
+    fun deletingForGoodRemovesTheContentAndStaysDeletedEverywhere() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("keep", "1")
+        a.upload("drop", "img 2")
+        val b = Device(this, cloud)
+        b.recovery.run(b.account())
+
+        val drop = a.files().first { it.name == "drop" }
+        a.deleteForGood(drop)
+        assertEquals(DrainResult.Finished, a.engine.drain(a.account()))
+        assertEquals(1, cloud.messages.count { it.content != null })
+        assertFalse(a.fs.exists(a.previews.pathFor(drop.version.hash)))
+
+        // A device that knew the file, and one that never did.
+        b.recovery.run(b.account())
+        val c = Device(this, cloud)
+        c.recovery.run(c.account())
+        for (device in listOf(a, b, c)) assertEquals(listOf("keep"), device.files().map { it.name })
+    }
+
+    @Test
+    fun deletingOneOfTwoFilesWithTheSameContentKeepsTheOther() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("original", "same")
+        a.upload("other", "same")
+        a.deleteForGood(a.files().first { it.name == "original" })
+        a.engine.drain(a.account())
+
+        val b = Device(this, cloud)
+        b.recovery.run(b.account())
+        assertEquals("same", b.restoredText(b.restore(b.files().single())))
+        // Deleting the last user of the content finally removes it.
+        a.deleteForGood(a.files().single())
+        a.engine.drain(a.account())
+        assertEquals(0, cloud.messages.count { it.content != null })
+    }
+
+    @Test
+    fun deletionNoticesContentThatAnotherDeviceStartedSharing() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("mine", "same")
+        val b = Device(this, cloud)
+        b.recovery.run(b.account())
+        assertEquals(TransferOutcome.REFERENCED, b.job(b.upload("theirs", "same")).outcome)
+
+        // A has not synced since, so its index says that nobody else uses this content.
+        a.deleteForGood(a.files().single())
+        a.engine.drain(a.account())
+        assertEquals("same", b.restoredText(b.restore(b.files().first { it.name == "theirs" })))
+        assertEquals(listOf("theirs"), a.files().map { it.name })
+    }
+
+    @Test
+    fun anInterruptedDeletionIsFinishedLater() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("x", "1")
+        a.deleteForGood(a.files().single())
+        a.provider.beforeDelete = { throw StorageException.Transient("offline") }
+        assertIs<DrainResult.RetryLater>(a.engine.drain(a.account()))
+        assertEquals(1, cloud.messages.count { it.content != null })
+        // Out of sight and beyond recall meanwhile.
+        assertTrue(a.files().isEmpty() && a.files(FileScope.Trash).isEmpty())
+
+        a.provider.beforeDelete = {}
+        assertEquals(DrainResult.Finished, a.engine.drain(a.account()))
+        assertEquals(0, cloud.messages.count { it.content != null })
+        assertTrue(a.store.filesToPurge(a.account().id).isEmpty())
+    }
+
+    @Test
+    fun copiesShareContentAndReachOtherDevices() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("x.txt", "1")
+        val original = a.files().single()
+        repeat(2) { a.engine.enqueueCopy(a.account().id, original.version, original.name, null) }
+        a.engine.drain(a.account())
+        assertEquals(1, a.provider.uploads)
+        assertEquals(listOf("x (2).txt", "x (3).txt", "x.txt"), a.files().map { it.name })
+
+        val b = Device(this, cloud)
+        b.recovery.run(b.account())
+        assertEquals(3, b.files().size)
+    }
+
+    @Test
+    fun uploadsLandInTheirFolderAndTheTrashDoesNotCountAsStored() = test { cloud ->
+        val a = Device(this, cloud)
+        val folder = a.library.createFolder(a.account().id, null, "Docs", a.clock.now())
+        a.upload("x", "1", folder)
+        assertEquals(TransferOutcome.ALREADY_STORED, a.job(a.upload("x", "1", folder)).outcome)
+        assertEquals(TransferOutcome.REFERENCED, a.job(a.upload("x", "1")).outcome)
+        assertEquals(1, a.files(FileScope.In(folder)).size)
+
+        a.library.trash(a.account().id, Selection(a.files(FileScope.In(folder)).map { it.id }.toSet()))
+        a.upload("x", "1", folder)
+        assertEquals(1, a.files(FileScope.In(folder)).size)
+
+        // The folder goes away while an upload into it is waiting.
+        a.add("late", "2", folder)
+        a.library.trash(a.account().id, Selection(folders = setOf(folder)))
+        a.engine.drain(a.account())
+        assertTrue(a.files(FileScope.In(null)).any { it.name == "late" })
+    }
+
+    @Test
+    fun previewsAndMediaDetailsReachOtherDevices() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("p", "img 1")
+        a.upload("t", "text")
+        val b = Device(this, cloud)
+        b.recovery.run(b.account())
+        val (photo, text) = b.files().sortedBy { it.name }
+        assertEquals(4, photo.version.media?.width)
+        val path = assertNotNull(b.previews.load(b.account().id, photo.version))
+        assertEquals("preview of img 1", b.fs.read(path) { readUtf8() })
+        assertNull(b.previews.load(b.account().id, text.version))
     }
 
     private class FakeAuth : AuthGateway {

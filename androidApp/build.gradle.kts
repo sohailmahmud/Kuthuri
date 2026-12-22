@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.lifecycle.runtime)
     implementation(libs.core.ktx)
     implementation(libs.work.runtime)
+    implementation(libs.exifinterface)
     implementation(libs.zxing)
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))

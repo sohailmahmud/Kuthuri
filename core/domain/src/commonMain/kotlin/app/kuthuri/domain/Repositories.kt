@@ -5,8 +5,6 @@ import kotlinx.coroutines.flow.Flow
 
 /** Local, offline-readable index of everything stored remotely. */
 interface FileIndex {
-    fun observeFiles(accountId: AccountId): Flow<List<StoredFile>>
-
     /** This installation's identity, created on first use. */
     suspend fun localDevice(name: String, now: Instant): DeviceId
 
@@ -18,22 +16,42 @@ interface FileIndex {
 
     suspend fun findVersion(accountId: AccountId, id: VersionId): FileVersion?
 
-    suspend fun findVersion(accountId: AccountId, name: String, hash: ContentHash): FileVersion?
+    /** Finds content already stored under this original name in this folder. Files in the trash do not count. */
+    suspend fun findVersion(
+        accountId: AccountId,
+        folderId: FolderId?,
+        name: String,
+        hash: ContentHash,
+    ): FileVersion?
 
     suspend fun findAvailableObjects(accountId: AccountId, hash: ContentHash, sizeBytes: Long): List<RemoteRef>
 
     suspend fun setObjectStatus(accountId: AccountId, ref: RemoteRef, status: RemoteObjectStatus)
 
-    /** Adds versions and objects. Safe to repeat with entries that are already indexed. */
+    /**
+     * Adds versions and objects, and drops files [deleted] by another device. Safe to repeat with entries that are
+     * already indexed. New files go to the top-level folder.
+     */
     suspend fun record(
         accountId: AccountId,
         versions: List<FileVersion>,
         objects: List<RemoteObject>,
+        deleted: Set<FileId>,
         now: Instant,
     )
 
     /** Marks objects indexed before [recordedBefore] and absent from [seen] as missing. Returns how many changed. */
     suspend fun markUnseenAsMissing(accountId: AccountId, seen: Set<RemoteRef>, recordedBefore: Instant): Int
+
+    /** Files the user asked to delete for good whose remote content has not been dealt with yet. */
+    suspend fun filesToPurge(accountId: AccountId): List<FileId>
+
+    /** Objects whose content no other file uses. */
+    suspend fun objectsOnlyUsedBy(accountId: AccountId, fileId: FileId): List<RemoteObject>
+
+    suspend fun forgetObject(accountId: AccountId, ref: RemoteRef)
+
+    suspend fun forgetFile(accountId: AccountId, fileId: FileId)
 }
 
 interface TransferStore {

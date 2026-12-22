@@ -4,13 +4,18 @@ import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileVersion
+import app.kuthuri.domain.MediaInfo
 import app.kuthuri.domain.VersionId
 import kotlin.io.encoding.Base64
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 enum class ManifestKind {
     /** Attached to the content it describes. */
@@ -20,11 +25,17 @@ enum class ManifestKind {
     REFERENCE,
 }
 
-/** Metadata stored beside each remote object, sufficient to rebuild the local index on another device. */
-data class ObjectManifest(val kind: ManifestKind, val version: FileVersion)
+/** A record in the remote store. Together they are sufficient to rebuild the local index on another device. */
+sealed interface Manifest
+
+/** Describes one version of a file. */
+data class ObjectManifest(val kind: ManifestKind, val version: FileVersion) : Manifest
+
+/** Says that a file was deleted for good, so its earlier records must be ignored. */
+data class Tombstone(val fileId: FileId, val deletedAt: Instant, val deviceId: DeviceId) : Manifest
 
 /**
- * Text form of [ObjectManifest]. The output is plain ASCII: messaging services normalise or strip some Unicode, which
+ * Text form of [Manifest]. The output is plain ASCII: messaging services normalise or strip some Unicode, which
  * would silently change file names, so names are Base64-encoded.
  */
 object ManifestCodec {
@@ -49,10 +60,33 @@ object ManifestCodec {
         @SerialName("s") val sizeBytes: Long,
         @SerialName("c") val createdAt: Long,
         @SerialName("m") val modifiedAt: Long? = null,
+        @SerialName("x") val takenAt: Long? = null,
+        @SerialName("w") val width: Int? = null,
+        @SerialName("y") val height: Int? = null,
+        @SerialName("l") val durationMs: Long? = null,
+    )
+
+    @Serializable
+    private data class TombstoneWire(
+        @SerialName("v") val schema: Int,
+        @SerialName("k") val kind: String,
+        @SerialName("f") val fileId: String,
+        @SerialName("d") val deviceId: String,
+        @SerialName("c") val deletedAt: Long,
     )
 
     /** @throws StorageException.Rejected if the metadata does not fit in [MAX_LENGTH]. */
-    fun encode(manifest: ObjectManifest): String {
+    fun encode(manifest: Manifest): String = HEADER + "\n" + when (manifest) {
+        is ObjectManifest -> encodeVersion(manifest)
+        is Tombstone -> json.encodeToString(
+            TombstoneWire.serializer(),
+            TombstoneWire(
+                VERSION, "d", manifest.fileId.value, manifest.deviceId.value, manifest.deletedAt.toEpochMilliseconds(),
+            ),
+        )
+    }
+
+    private fun encodeVersion(manifest: ObjectManifest): String {
         val v = manifest.version
         val wire = Wire(
             schema = VERSION,
@@ -66,17 +100,25 @@ object ManifestCodec {
             sizeBytes = v.sizeBytes,
             createdAt = v.createdAt.toEpochMilliseconds(),
             modifiedAt = v.modifiedAt?.toEpochMilliseconds(),
+            takenAt = v.media?.takenAt?.toEpochMilliseconds(),
+            width = v.media?.width,
+            height = v.media?.height,
+            durationMs = v.media?.duration?.inWholeMilliseconds,
         )
-        val text = HEADER + "\n" + json.encodeToString(Wire.serializer(), wire)
-        if (text.length > MAX_LENGTH) throw StorageException.Rejected("File name is too long to store")
+        val text = json.encodeToString(Wire.serializer(), wire)
+        if (HEADER.length + 1 + text.length > MAX_LENGTH) {
+            throw StorageException.Rejected("File name is too long to store")
+        }
         return text
     }
 
     /** Returns null for text this app did not write, a newer schema, or malformed data. */
-    fun decode(text: String): ObjectManifest? {
+    fun decode(text: String): Manifest? {
         if (!text.startsWith(HEADER + "\n")) return null
         return try {
-            val wire = json.decodeFromString(Wire.serializer(), text.substring(HEADER.length + 1))
+            val body = json.parseToJsonElement(text.substring(HEADER.length + 1)).jsonObject
+            if (body["k"]?.jsonPrimitive?.content == "d") return decodeTombstone(body)
+            val wire = json.decodeFromJsonElement(Wire.serializer(), body)
             if (wire.schema != VERSION || wire.sizeBytes < 0) return null
             ObjectManifest(
                 kind = when (wire.kind) {
@@ -95,6 +137,12 @@ object ManifestCodec {
                     modifiedAt = wire.modifiedAt?.let(Instant::fromEpochMilliseconds),
                     createdAt = Instant.fromEpochMilliseconds(wire.createdAt),
                     deviceId = DeviceId(Uuid.parse(wire.deviceId).toString()),
+                    media = MediaInfo(
+                        takenAt = wire.takenAt?.let(Instant::fromEpochMilliseconds),
+                        width = wire.width,
+                        height = wire.height,
+                        duration = wire.durationMs?.milliseconds,
+                    ).takeIf { it != MediaInfo() },
                 ),
             )
         } catch (_: IllegalArgumentException) {
@@ -102,5 +150,15 @@ object ManifestCodec {
         } catch (_: CharacterCodingException) {
             null
         }
+    }
+
+    private fun decodeTombstone(body: JsonObject): Tombstone? {
+        val wire = json.decodeFromJsonElement(TombstoneWire.serializer(), body)
+        if (wire.schema != VERSION) return null
+        return Tombstone(
+            fileId = FileId(Uuid.parse(wire.fileId).toString()),
+            deletedAt = Instant.fromEpochMilliseconds(wire.deletedAt),
+            deviceId = DeviceId(Uuid.parse(wire.deviceId).toString()),
+        )
     }
 }
