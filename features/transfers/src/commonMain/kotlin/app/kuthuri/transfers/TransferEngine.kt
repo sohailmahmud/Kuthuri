@@ -2,6 +2,7 @@ package app.kuthuri.transfers
 
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.AccountId
+import app.kuthuri.domain.BackupItemId
 import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileEntry
@@ -11,6 +12,7 @@ import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.JobId
 import app.kuthuri.domain.MediaInfo
+import app.kuthuri.domain.ProfileId
 import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteObjectStatus
 import app.kuthuri.domain.RemoteRef
@@ -66,6 +68,9 @@ class UploadSource(
     val open: () -> Source,
 )
 
+/** The source file an upload is for, and the version last [stored] from it, if that is still known. */
+class BackupUpload(val item: BackupItemId, val stored: FileVersion?)
+
 sealed interface DrainResult {
     data object Finished : DrainResult
 
@@ -107,13 +112,14 @@ class TransferEngine(
 
     /**
      * Copies [source] into staging and queues it, as a new file in [folderId] or as a new version of [replaces].
-     * Works offline.
+     * Works offline. Uploads made by a [backup] wait for [drain] to be called for its profile.
      */
     suspend fun enqueueUpload(
         accountId: AccountId,
         source: UploadSource,
         folderId: FolderId? = null,
         replaces: FileEntry? = null,
+        backup: BackupUpload? = null,
     ): JobId = stagingLock.withLock {
         val jobId = Uuid.random().toString()
         val dir = stagingDir / jobId
@@ -129,7 +135,9 @@ class TransferEngine(
             }
             val media = withContext(io) { inspect(staged, source.mimeType, copy.hash) }
             val now = clock.now()
-            val version = FileVersion(
+            val stored = backup?.stored
+            // The content is as it was when last stored: only check that it is still there.
+            val version = if (stored?.hash == copy.hash) stored else FileVersion(
                 id = VersionId(Uuid.random().toString()),
                 fileId = replaces?.id ?: FileId(Uuid.random().toString()),
                 // A new version keeps the file's name, whatever the document it came from is called.
@@ -141,9 +149,15 @@ class TransferEngine(
                 createdAt = now,
                 deviceId = localDevice(),
                 media = media,
-                parents = replaces?.let { heads(accountId, it.id) }.orEmpty(),
+                parents = when {
+                    replaces == null -> emptyList()
+                    // Not the newest: if another device has changed the file since, the user has to choose.
+                    stored != null -> listOf(stored.id)
+                    else -> heads(accountId, replaces.id)
+                },
             )
-            transfers.add(newJob(jobId, accountId, TransferDirection.UPLOAD, version, staged.toString(), now, folderId))
+            val job = newJob(jobId, accountId, TransferDirection.UPLOAD, version, staged.toString(), now, folderId)
+            transfers.add(job.copy(backup = backup?.item))
             JobId(jobId)
         } catch (e: Throwable) {
             withContext(NonCancellable + io) { deleteQuietly(dir) }
@@ -222,12 +236,15 @@ class TransferEngine(
         if (job.direction == TransferDirection.RESTORE) discardLocalFiles(job)
     }
 
-    /** Works through the queue until it is empty or cannot make progress. */
-    suspend fun drain(account: Account): DrainResult = drainLock.withLock {
+    /**
+     * Works through the queue until it is empty or cannot make progress. Uploads made by backups are left alone,
+     * except those of the profile [backup].
+     */
+    suspend fun drain(account: Account, backup: ProfileId? = null): DrainResult = drainLock.withLock {
         transfers.requeueInterrupted()
         removeOrphanedStaging()
-        val result = runQueue(account)
-        if (result == DrainResult.Finished) purge(account) else result
+        val result = runQueue(account, backup)
+        if (result == DrainResult.Finished && backup == null) purge(account) else result
     }
 
     /**
@@ -265,9 +282,9 @@ class TransferEngine(
         index.forgetFile(account.id, fileId)
     }
 
-    private suspend fun runQueue(account: Account): DrainResult {
+    private suspend fun runQueue(account: Account, backup: ProfileId?): DrainResult {
         while (true) {
-            val job = transfers.claimNext(account.id, clock.now()) ?: return DrainResult.Finished
+            val job = transfers.claimNext(account.id, backup, clock.now()) ?: return DrainResult.Finished
             runClaimed(account, job)?.let { return it }
         }
     }
@@ -320,10 +337,10 @@ class TransferEngine(
 
     private suspend fun upload(account: Account, job: TransferJob) {
         val isCopy = job.localPath.isEmpty()
-        val isRevision = job.version.parents.isNotEmpty()
         // Re-sending a known file under its existing identity repairs it if its content went missing.
-        val existing =
-            if (isCopy || isRevision) null else index.findVersion(account.id, job.folderId, job.version.name, job.version.hash)
+        val known = index.findVersion(account.id, job.version.id)
+        val isRevision = known == null && job.version.parents.isNotEmpty()
+        val existing = known ?: if (isCopy || isRevision) null else findStored(account, job)
         val version = existing ?: if (isRevision) rebase(account, job.version) else job.version
 
         val previousAttempt = job.startedAt?.let { findPublished(account, version.id, since = it) }
@@ -336,14 +353,14 @@ class TransferEngine(
         }
 
         val current = if (isRevision) index.versions(account.id, version.fileId).heads().singleOrNull() else null
-        if (current?.hash == version.hash) {
-            finish(job, TransferOutcome.ALREADY_STORED, null, null)
+        if (current?.hash == version.hash && hasUsableObject(account, version)) {
+            finish(job, TransferOutcome.ALREADY_STORED, current, null)
             return
         }
 
         if (hasUsableObject(account, version)) {
             if (existing != null) {
-                finish(job, TransferOutcome.ALREADY_STORED, null, null)
+                finish(job, TransferOutcome.ALREADY_STORED, existing, null)
             } else {
                 provider.publish(account.containerRef, ObjectManifest(ManifestKind.REFERENCE, version))
                 finish(job, TransferOutcome.REFERENCED, version, null)
@@ -364,6 +381,12 @@ class TransferEngine(
             onProgress = progressRecorder(job.id),
         )
         finish(job, TransferOutcome.UPLOADED, version, RemoteObject(ref, version.hash, version.sizeBytes))
+    }
+
+    private suspend fun findStored(account: Account, job: TransferJob): FileVersion? {
+        val (name, hash) = job.version.name to job.version.hash
+        return job.backup?.let { index.findBackedUpPhoto(account.id, it, name, hash) }
+            ?: index.findVersion(account.id, job.folderId, name, hash)
     }
 
     /**

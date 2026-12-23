@@ -4,12 +4,14 @@ import android.app.Application
 import android.os.Build
 import app.cash.sqldelight.db.SqlDriver
 import app.kuthuri.database.KuthuriDatabase
+import app.kuthuri.database.SqlBackupStore
 import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
 import app.kuthuri.database.SqlSyncJournal
 import app.kuthuri.database.openAndroidDriver
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.AuthGateway
+import app.kuthuri.domain.BackupStore
 import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileLibrary
 import app.kuthuri.domain.SyncJournal
@@ -21,6 +23,8 @@ import app.kuthuri.telegram.TelegramSession
 import app.kuthuri.telegram.TelegramStorageProvider
 import app.kuthuri.transfers.MediaInspector
 import app.kuthuri.transfers.PreviewStore
+import app.kuthuri.transfers.BackupEngine
+import app.kuthuri.transfers.SourceScanner
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
@@ -76,6 +80,9 @@ class KuthuriApp : Application() {
     @OptIn(FlowPreview::class)
     private suspend fun keepInStep(account: Account) = coroutineScope {
         TransferWorker.enqueue(this@KuthuriApp)
+        for (profile in get<BackupStore>().profiles(account.id)) {
+            BackupWorker.schedule(this@KuthuriApp, profile, restart = false)
+        }
         val here = get<SyncJournal>().observePending(account.id).filterNotNull().map {}
         val elsewhere = get<StorageProvider>().changes(account.containerRef)
             // The session ended. This starts again once there is a new one.
@@ -140,6 +147,10 @@ internal val appModule = module {
             io = Dispatchers.IO,
         )
     }
+    single<BackupStore> { SqlBackupStore(get(), Dispatchers.IO) }
+    single { DeviceScanner(androidContext()) } binds arrayOf(SourceScanner::class)
+    single { BackupEngine(get(), get(), get(), get(), get(), get(), get(), deviceName(), get()) }
+    viewModel { BackupViewModel(androidContext() as Application, get(), get(), get()) }
     viewModel { SignInViewModel(get()) }
     viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get(), get(), get()) }
 }

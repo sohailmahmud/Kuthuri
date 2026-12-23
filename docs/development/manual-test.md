@@ -29,3 +29,14 @@ spare account.
     Choose on one; the other follows, and all versions still download.
 17. **Upgrade with folders:** install the Phase 3 build, organise files, then install this one over it. The
     organisation is kept and reaches a second device.
+18. **Photo backup:** in Backup, add the Camera folder and save. Photos arrive under Backups, and one taken with location
+    on still has it after downloading. Take another and choose Back up now: only that one is sent.
+19. **Conditions:** with Wi-Fi only on, start a backup and switch to mobile data. It stops and says it is waiting, then
+    continues on Wi-Fi without sending anything twice.
+20. **Schedule:** leave the phone overnight, charging, after taking photos. They are backed up without opening the app.
+    Restart the phone and check that a later run still happens.
+21. **Folder backup:** add a folder, back up, edit a file in it and back up again. The file has two versions. Delete it
+    on the phone and back up: it stays in the library.
+22. **Limited access:** on Android 14 or later allow only some photos. The backup screen says so. Withdraw access in the
+    system settings: the history says that access was refused, and nothing is deleted.
+23. **Reinstall with backup:** clear the app's data and set up the same backup. No photo is sent again.

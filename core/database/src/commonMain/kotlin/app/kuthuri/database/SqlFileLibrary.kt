@@ -100,20 +100,43 @@ class SqlFileLibrary(
     override fun observeTags(accountId: AccountId): Flow<List<Tag>> =
         library.selectTags(accountId.value).asFlow().mapToList(dispatcher).map { rows -> rows.map { it.toDomain() } }
 
-    override suspend fun createFolder(
+    override suspend fun findFile(accountId: AccountId, id: FileId): FileEntry? = withContext(dispatcher) {
+        val isLive = library.selectFile(accountId.value, id.value).executeAsOneOrNull()?.let { it.trash_root == null } ?: false
+        if (isLive) FileListQuery(driver, accountId, FileQuery(FileScope.Only(id), limit = 1)).executeAsOneOrNull() else null
+    }
+
+    override suspend fun isUsable(accountId: AccountId, id: FolderId): Boolean =
+        withContext(dispatcher) { state.isLiveFolder(accountId, id) }
+
+    override suspend fun ensureFolder(
         accountId: AccountId,
         parentId: FolderId?,
         name: String,
         now: Instant,
     ): FolderId = write {
-        val clean = validName(name)
+        var clean = name.map { if (it == '/' || it.code < 32) '_' else it }.joinToString("").trim()
+        if (clean.isEmpty() || clean == "." || clean == "..") clean = "_"
+        while (clean.encodeToByteArray().size > MAX_NAME_BYTES) clean = clean.dropLast(1)
+        library.selectFolders(accountId.value, parentId?.value).executeAsList()
+            .find { it.name.equals(clean, ignoreCase = true) }?.let { FolderId(it.id) }
+            ?: newFolder(accountId, parentId, clean, now)
+    }
+
+    override suspend fun createFolder(
+        accountId: AccountId,
+        parentId: FolderId?,
+        name: String,
+        now: Instant,
+    ): FolderId = write { newFolder(accountId, parentId, validName(name), now) }
+
+    private fun newFolder(accountId: AccountId, parentId: FolderId?, clean: String, now: Instant): FolderId {
         requireTarget(accountId, parentId)
         val id = FolderId(Uuid.random().toString())
         requireFreeFolderName(accountId, parentId, clean, id)
         state.set(accountId, id.value, Property.FOLDER_NAME, clean, now)
         state.set(accountId, id.value, Property.FOLDER_PARENT, parentId?.value.orEmpty(), now)
         state.project(accountId, emptySet(), foldersChanged = true)
-        id
+        return id
     }
 
     override suspend fun renameFolder(accountId: AccountId, id: FolderId, name: String) = write {

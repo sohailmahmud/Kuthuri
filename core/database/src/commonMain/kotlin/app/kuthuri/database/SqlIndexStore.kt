@@ -4,6 +4,8 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.AccountId
+import app.kuthuri.domain.BackupItemId
+import app.kuthuri.domain.BackupStore
 import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileId
@@ -11,9 +13,11 @@ import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.JobId
+import app.kuthuri.domain.ProfileId
 import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteObjectStatus
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.domain.SourceId
 import app.kuthuri.domain.TransferDirection
 import app.kuthuri.domain.TransferJob
 import app.kuthuri.domain.TransferOutcome
@@ -36,6 +40,7 @@ class SqlIndexStore(
     private val state = SyncedState(db)
     private val writer = FileWriter(db, state)
     private val jobs = db.transfersQueries
+    private val backup = db.backupQueries
 
     private suspend fun <T> write(block: () -> T): T =
         withContext(dispatcher) { db.transactionWithResult { block() } }
@@ -87,6 +92,16 @@ class SqlIndexStore(
         hash: ContentHash,
     ): FileVersion? = read {
         index.selectVersionByContent(accountId.value, hash.hex, name, folderId?.value).executeAsOneOrNull()?.toDomain()
+    }
+
+    override suspend fun findBackedUpPhoto(
+        accountId: AccountId,
+        item: BackupItemId,
+        name: String,
+        hash: ContentHash,
+    ): FileVersion? = read {
+        if (!backup.isPhotoSource(item.source.value).executeAsOne()) return@read null
+        index.selectVersionAnywhere(accountId.value, hash.hex, name).executeAsOneOrNull()?.toDomain()
     }
 
     override suspend fun versions(accountId: AccountId, fileId: FileId): List<FileVersion> =
@@ -162,8 +177,8 @@ class SqlIndexStore(
     override suspend fun find(id: JobId): TransferJob? =
         read { jobs.selectJob(id.value).executeAsOneOrNull()?.toDomain() }
 
-    override suspend fun claimNext(accountId: AccountId, now: Instant): TransferJob? = write {
-        jobs.selectNextQueued(accountId.value).executeAsOneOrNull()?.toDomain()?.also {
+    override suspend fun claimNext(accountId: AccountId, backup: ProfileId?, now: Instant): TransferJob? = write {
+        jobs.selectNextQueued(accountId.value, backup?.value.orEmpty()).executeAsOneOrNull()?.toDomain()?.also {
             jobs.markRunning(now.toEpochMilliseconds(), it.id.value)
         }
     }
@@ -181,13 +196,27 @@ class SqlIndexStore(
     }
 
     override suspend fun fail(id: JobId, error: String) {
-        write { jobs.failJob(error, id.value) }
+        write {
+            val job = jobs.selectJob(id.value).executeAsOneOrNull()
+            if (job?.backup_source != null) {
+                backup.setItemFailed(0, error, job.backup_source, job.backup_key!!)
+                jobs.deleteJob(id.value)
+            } else {
+                jobs.failJob(error, id.value)
+            }
+        }
     }
 
     override suspend fun cancel(id: JobId): Boolean = write {
-        val state = jobs.selectJob(id.value).executeAsOneOrNull()?.toDomain()?.state
-        val cancellable = state != null && state != TransferState.COMPLETED && state != TransferState.CANCELLED
-        if (cancellable) jobs.cancelJob(id.value)
+        val job = jobs.selectJob(id.value).executeAsOneOrNull()?.toDomain()
+        val cancellable = job != null && job.state != TransferState.COMPLETED && job.state != TransferState.CANCELLED
+        if (cancellable) {
+            jobs.cancelJob(id.value)
+            // Otherwise the next run would start it all over again.
+            job.backup?.let {
+                backup.setItemFailed(BackupStore.MAX_ATTEMPTS.toLong(), "Cancelled", it.source.value, it.key)
+            }
+        }
         cancellable
     }
 
@@ -207,7 +236,13 @@ class SqlIndexStore(
             val accountId = job.accountId
             version?.let { writer.insertLocal(accountId, it, job.folderId, now) }
             remoteObject?.let { insert(accountId, it, now) }
-            jobs.completeJob(outcome.name, id.value)
+            val item = job.backup
+            if (item == null) {
+                jobs.completeJob(outcome.name, id.value)
+            } else {
+                backup.setItemDone(version?.fileId?.value, version?.id?.value, now.toEpochMilliseconds(), item.source.value, item.key)
+                jobs.deleteJob(id.value)
+            }
         }
     }
 
@@ -236,6 +271,7 @@ private fun Transfer_jobs.toDomain() = TransferJob(
     outcome = outcome?.let(TransferOutcome::valueOf),
     lastError = last_error,
     folderId = folder_id?.let(::FolderId),
+    backup = backup_source?.let { BackupItemId(SourceId(it), backup_key!!) },
 )
 
 private fun TransferJob.toRow() = Transfer_jobs(
@@ -265,4 +301,6 @@ private fun TransferJob.toRow() = Transfer_jobs(
     height = version.media?.height?.toLong(),
     duration_ms = version.media?.duration?.inWholeMilliseconds,
     parents = version.parents.joinToString(",") { it.value },
+    backup_source = backup?.source?.value,
+    backup_key = backup?.key,
 )

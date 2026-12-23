@@ -169,7 +169,7 @@ private fun Fact(@StringRes label: Int, value: String) {
 }
 
 @Composable
-private fun formatTime(time: Instant): String = DateUtils.formatDateTime(
+internal fun formatTime(time: Instant): String = DateUtils.formatDateTime(
     LocalContext.current,
     time.toEpochMilliseconds(),
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_SHOW_TIME,

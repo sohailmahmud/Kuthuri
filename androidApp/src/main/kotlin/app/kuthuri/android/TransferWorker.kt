@@ -40,6 +40,22 @@ internal suspend fun awaitStorage(coordinator: StorageCoordinator, auth: AuthGat
 
 internal val StorageStatus.account: Account? get() = (this as? StorageStatus.Ready)?.account
 
+/** The notification for a long transfer. Without a [total] it only shows that something is happening. */
+internal fun progressInfo(context: Context, id: Int, title: String, done: Int = 0, total: Int = 0): ForegroundInfo {
+    val channel = "transfers"
+    context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        NotificationChannel(channel, context.getString(R.string.channel_transfers), NotificationManager.IMPORTANCE_LOW),
+    )
+    val notification = NotificationCompat.Builder(context, channel)
+        .setSmallIcon(R.drawable.ic_mark)
+        .setContentTitle(title)
+        .setProgress(total, done, total == 0)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .build()
+    return ForegroundInfo(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+}
+
 /** Drains the transfer queue. WorkManager starts it again if the process dies or the network drops. */
 class TransferWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters), KoinComponent {
@@ -65,26 +81,10 @@ class TransferWorker(context: Context, parameters: WorkerParameters) :
         return Result.success()
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL,
-                applicationContext.getString(R.string.channel_transfers),
-                NotificationManager.IMPORTANCE_LOW,
-            ),
-        )
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(R.drawable.ic_mark)
-            .setContentTitle(applicationContext.getString(R.string.notification_title))
-            .setProgress(0, 0, true)
-            .setOngoing(true)
-            .build()
-        return ForegroundInfo(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    }
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        progressInfo(applicationContext, id = 1, applicationContext.getString(R.string.notification_title))
 
     companion object {
-        private const val CHANNEL = "transfers"
         private const val WORK = "transfers"
 
         /** Appends, so a job queued just as a running worker finishes is not missed. */

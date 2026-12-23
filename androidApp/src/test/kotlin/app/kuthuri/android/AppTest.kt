@@ -4,10 +4,12 @@ import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -26,10 +28,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.work.Configuration
+import androidx.work.NetworkType
 import androidx.work.WorkManager
 import app.kuthuri.domain.AuthException
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
+import app.kuthuri.domain.BackupStore
 import app.kuthuri.domain.Change
 import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
@@ -47,11 +51,15 @@ import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageContainer
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
+import app.kuthuri.transfers.BackupEngine
+import app.kuthuri.transfers.DrainResult
+import app.kuthuri.transfers.SourceUnavailableException
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
 import app.kuthuri.transfers.TransferEngine
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -76,6 +84,7 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
+import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 import org.koin.mp.KoinPlatform
 import org.robolectric.Robolectric
@@ -100,6 +109,10 @@ class AppTest {
         // WorkManager is one per process, and tests share a process.
         if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
         Robolectric.setupContentProvider(TestProvider::class.java, "test")
+        Robolectric.setupContentProvider(DeviceFiles::class.java, "media")
+        Robolectric.setupContentProvider(DeviceFiles::class.java, "tree")
+        DeviceFiles.photos.clear()
+        DeviceFiles.hasTree = true
         startKoin {
             allowOverride(true)
             androidContext(app)
@@ -108,6 +121,7 @@ class AppTest {
                 module {
                     single<AuthGateway> { auth }
                     single<StorageProvider> { provider }
+                    viewModel { BackupViewModel(app, get(), get(), get()).also { lastBackupViewModel = it } }
                 },
             )
         }
@@ -343,6 +357,61 @@ class AppTest {
         assertEquals(4, runBlocking { index.versions(account.id, first.fileId) }.size)
     }
 
+    @Test
+    fun backsUpPhotosAndAFolder() {
+        openExplorer()
+        shadowOf(app).grantPermissions(*photoPermissions)
+        val camera = arrayOf<Any?>("7", "Camera")
+        DeviceFiles.photos += DeviceFiles.Photo(1, camera, "/sd/DCIM/Camera/one.jpg", "photo one")
+        DeviceFiles.photos += DeviceFiles.Photo(2, camera, "/sd/DCIM/Camera/two.jpg", "photo two")
+        DeviceFiles.photos += DeviceFiles.Photo(3, arrayOf("8", "Screenshots"), "/sd/Pictures/Screenshots/s.png", "screen")
+
+        clickIcon(R.string.more)
+        click(R.string.backup)
+        waitForText(app.getString(R.string.add_backup))
+        click(R.string.add_backup)
+        click(R.string.add_photos)
+        waitForText("Camera (2)")
+        screenshot("backup-albums")
+        compose.onNodeWithText("Camera (2)").performClick()
+        click(R.string.ok)
+        val koin = KoinPlatform.getKoin()
+        // The system's folder picker cannot run here, so its result is handed over directly.
+        val tree = DocumentsContract.buildTreeDocumentUri("tree", "root")
+        backupViewModel().addFolder(tree)
+        waitForText("Papers")
+        screenshot("backup-editor")
+        compose.onNodeWithText(app.getString(R.string.save_backup)).performScrollTo().performClick()
+        waitForText(app.getString(R.string.back_up_now))
+
+        val account = (koin.get<StorageCoordinator>().status.value as StorageStatus.Ready).account
+        val profile = runBlocking { koin.get<BackupStore>().profiles(account.id).single() }
+        assertEquals(listOf("Camera", "Papers"), profile.sources.map { it.name })
+        val works = WorkManager.getInstance(app).getWorkInfosForUniqueWork("backup-${profile.id.value}").get()
+        assertEquals(NetworkType.UNMETERED, works.last().constraints.requiredNetworkType)
+        val engine = koin.get<BackupEngine>()
+        assertEquals(DrainResult.Finished, runBlocking { engine.run(account, profile.id) })
+        waitForText(app.resources.getQuantityString(R.plurals.backed_up, 4, 4))
+        assertEquals(4, provider.size)
+        // The tree is gone, and so is a photo that was not backed up yet.
+        DeviceFiles.photos += DeviceFiles.Photo(4, camera, "/sd/DCIM/Camera/bad.jpg", null)
+        DeviceFiles.hasTree = false
+        runBlocking { engine.run(account, profile.id) }
+        waitForText(app.resources.getQuantityString(R.plurals.not_backed_up, 1, 1))
+        screenshot("backup-profiles")
+        click(R.string.history)
+        waitForText("bad.jpg")
+        waitForText("Papers: " + app.getString(R.string.source_missing))
+        screenshot("backup-history")
+        assertEquals(4, provider.size)
+        shadowOf(app).denyPermissions(*photoPermissions)
+        val refused = runCatching { runBlocking { koin.get<DeviceScanner>().scan(profile.sources[0]) } }.exceptionOrNull()
+        assertEquals(app.getString(R.string.source_no_access), (refused as SourceUnavailableException).message)
+    }
+
+    /** The one on screen. */
+    private fun backupViewModel(): BackupViewModel = lastBackupViewModel!!
+
     private class FakeAuth : AuthGateway {
         override val state = MutableStateFlow<AuthState>(AuthState.Initializing)
         var phone = ""
@@ -375,7 +444,59 @@ class AppTest {
         override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<String>?) = 0
     }
 
+    /** Stands in for the photo library, and for a folder "Papers" holding "a.txt" and "Old/b.txt". */
+    class DeviceFiles : ContentProvider() {
+        class Photo(val id: Long, val album: Array<Any?>, val path: String, val text: String?)
+
+        override fun onCreate() = true
+        override fun getType(uri: Uri): String? = null
+
+        override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): Cursor? {
+            val rows = MatrixCursor(p!!)
+            if (uri.authority == "media") {
+                if ("video" in uri.pathSegments) return rows
+                for (photo in photos) {
+                    if (a?.firstOrNull() != null && a[0] != photo.album[0]) continue
+                    val name = photo.path.substringAfterLast('/')
+                    rows.addRow(
+                        if (p.size == 2) photo.album
+                        else arrayOf<Any?>(photo.id, photo.path, name, "image/jpeg", photo.text?.length ?: 9, 1_700_000_000L),
+                    )
+                }
+                return rows
+            }
+            require(hasTree)
+            when (uri.pathSegments.last()) {
+                "children" -> if (DocumentsContract.getDocumentId(uri) == "root") {
+                    rows.addRow(arrayOf<Any?>("old", "Old", DocumentsContract.Document.MIME_TYPE_DIR, null, 1L))
+                    rows.addRow(arrayOf<Any?>("a", "a.txt", "text/plain", 1L, 1L))
+                } else {
+                    rows.addRow(arrayOf<Any?>("b", "b.txt", "text/plain", 1L, 1L))
+                }
+                else -> rows.addRow(arrayOf<Any?>("Papers"))
+            }
+            return rows
+        }
+
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            val name = uri.lastPathSegment!!
+            val text = if (uri.authority == "media") photos.single { it.id == name.toLong() }.text else name
+            val file = File(context!!.cacheDir, "device-$name").apply { writeText(text ?: throw FileNotFoundException("lost")) }
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, s: String?, a: Array<String>?) = 0
+        override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<String>?) = 0
+
+        companion object {
+            val photos = mutableListOf<Photo>()
+            var hasTree = true
+        }
+    }
+
     private companion object {
+        var lastBackupViewModel: BackupViewModel? = null
         val types = mutableMapOf<Uri, String>()
     }
 

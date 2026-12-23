@@ -113,7 +113,7 @@ class TransferEngineTest {
     fun jobsLeftRunningByAKilledProcessArePickedUp() = test { cloud ->
         val a = Device(this, cloud)
         val id = a.add("x", "1")
-        a.store.claimNext(a.account().id, a.clock.now())
+        a.store.claimNext(a.account().id, null, a.clock.now())
         assertEquals(TransferState.RUNNING, a.job(id).state)
         a.engine.drain(a.account())
         assertEquals(TransferState.COMPLETED, a.job(id).state)

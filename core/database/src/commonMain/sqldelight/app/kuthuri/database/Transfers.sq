@@ -24,7 +24,10 @@ CREATE TABLE transfer_jobs (
     width INTEGER,
     height INTEGER,
     duration_ms INTEGER,
-    parents TEXT NOT NULL DEFAULT ''
+    parents TEXT NOT NULL DEFAULT '',
+    -- Set for uploads made by a backup.
+    backup_source TEXT,
+    backup_key TEXT
 );
 
 CREATE INDEX transfer_jobs_by_state ON transfer_jobs(account_id, state, created_at);
@@ -39,7 +42,11 @@ selectJobs:
 SELECT * FROM transfer_jobs WHERE account_id = ? ORDER BY created_at DESC, id;
 
 selectNextQueued:
-SELECT * FROM transfer_jobs WHERE account_id = ? AND state = 'QUEUED' ORDER BY created_at, id LIMIT 1;
+SELECT * FROM transfer_jobs WHERE account_id = :accountId AND state = 'QUEUED' AND (
+    backup_source IS NULL OR backup_source IN (SELECT id FROM backup_sources WHERE profile_id = :backup)
+)
+-- What the user asked for goes first.
+ORDER BY backup_source IS NOT NULL, created_at, id LIMIT 1;
 
 -- started_at keeps the first attempt's time: any attempt may have reached the remote side.
 markRunning:
@@ -65,6 +72,9 @@ UPDATE transfer_jobs SET state = 'QUEUED', attempts = 0, last_error = NULL WHERE
 
 completeJob:
 UPDATE transfer_jobs SET state = 'COMPLETED', outcome = ?, bytes_done = size_bytes, last_error = NULL WHERE id = ?;
+
+deleteJob:
+DELETE FROM transfer_jobs WHERE id = ?;
 
 selectUnfinishedPaths:
 SELECT local_path FROM transfer_jobs WHERE state IN ('QUEUED', 'RUNNING', 'FAILED');

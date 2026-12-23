@@ -113,6 +113,15 @@ interface FileLibrary {
 
     fun observeTags(accountId: AccountId): Flow<List<Tag>>
 
+    /** Returns null for a file that is gone or in the trash. */
+    suspend fun findFile(accountId: AccountId, id: FileId): FileEntry?
+
+    /** Returns false for a folder that is gone or in the trash. */
+    suspend fun isUsable(accountId: AccountId, id: FolderId): Boolean
+
+    /** Finds the folder called [name], or creates it, changing characters that a name cannot have. */
+    suspend fun ensureFolder(accountId: AccountId, parentId: FolderId?, name: String, now: Instant): FolderId
+
     suspend fun createFolder(accountId: AccountId, parentId: FolderId?, name: String, now: Instant): FolderId
 
     suspend fun renameFolder(accountId: AccountId, id: FolderId, name: String)

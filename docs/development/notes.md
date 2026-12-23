@@ -6,7 +6,7 @@
   unfinished messages after a restart while the engine also retried them.
 - **Uploads are staged first.** The file is copied into private storage and hashed in one pass, so the bytes sent are
   the bytes hashed, and a queued upload survives losing access to the original. The cost is temporary disk space equal
-  to the file size. Automatic backup may want to avoid that for large videos.
+  to the file size. Automatic backup stages one file at a time, so it needs room for the largest file, not for all.
 - **Retrying checks the channel first.** An upload can finish just before the app dies, so a retried job looks for its
   own version id among recent messages before sending again.
 - **Content is found by hash.** Versions do not point at a remote object, so re-uploading lost content repairs every
@@ -30,6 +30,21 @@
   need every device to pick the same one, and would surprise the user of the other.
 - **Snapshots leave out the file index**, which the blueprint lists. Each file's own message already carries it, so a
   copy could only disagree.
+- **A backup is not a mirror.** Deleting a file on the phone never deletes its copy. A file the user deletes from the
+  library is not backed up again until it changes on the phone.
+- **Backup settings stay on the device.** Paths and folder permissions mean nothing on another one. What was backed up
+  is remembered per source by path, size and modification time, so an unchanged library is checked without reading it.
+- **Backups go to `Backups/<device>/<folder>`.** Moving or renaming that folder, or a file in it, is respected. After a
+  reinstall photos are recognised by name and content wherever they are, and other files only in their folder.
+- **A changed file becomes a version of the one last backed up,** not of the newest one. If another device changed the
+  file in between, the user is asked to choose.
+- **A profile's uploads are sent only by that profile's runs,** because it may be limited to Wi-Fi. Transfers the user
+  started go first.
+- **Photos are backed up with their location.** Android strips it unless `ACCESS_MEDIA_LOCATION` is granted, and a
+  backup that loses data is worse. The backup screen says so.
+- **Photo permissions are asked for only when choosing photo folders.** Other folders are opened one by one with the
+  system's picker, which does not offer the storage's top level or the Download folder. Cloud folders that do not
+  report file sizes are not backed up; nor are empty files.
 
 ## Open before release
 
@@ -37,11 +52,15 @@
   the user carries over, which is the recovery key of the security phase. Until then folder and tag names are as
   readable to Telegram as file names already were.
 - **Old snapshots stay in the channel.** They are small, but nothing removes them.
-- **Version retention.** Every version is kept until the file is deleted for good.
+- **Version retention.** The blueprint lists it under backup. Every version is kept until the file is deleted for good.
+  Removing old ones needs a deletion record that other devices do not take for a deleted file.
 - **TDLib binary.** It comes from the third-party `tdlibx` package on JitPack. That code handles the user's whole
   Telegram session, so release builds should use a binary built from Telegram's source.
 - **Local index encryption.** The index is protected only by the app sandbox. The blueprint asks for encrypted
   sensitive metadata.
-- **Foreground time limit.** Android 15 and later limit `dataSync` foreground services to 6 hours a day. The backup
-  phase should consider user-initiated data transfer jobs.
+- **Foreground time limit.** Android 15 and later limit `dataSync` foreground services to 6 hours a day. A long
+  backup is then stopped and continues later. Scheduled runs usually may not start one at all and get about ten minutes
+  at a time, so a file that takes longer needs "Back up now" with the app open. User-initiated data transfer jobs could
+  help.
+- **Google Play's photo policy.** Reading the whole photo library has to be declared, with backup as the core purpose.
 - **Telegram terms.** Using Telegram as file storage needs review against its API terms before release.

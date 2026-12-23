@@ -4,8 +4,9 @@ A personal cloud for Android that keeps files in a private channel in your own T
 server. Shared logic is Kotlin Multiplatform so that iOS can follow.
 
 **Status:** The storage engine (sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on
-another device), file management (folders, move and copy, search, filters, previews, favorites, tags, trash), and
-synchronization between devices with version history and conflict handling.
+another device), file management (folders, move and copy, search, filters, previews, favorites, tags, trash),
+synchronization between devices with version history and conflict handling, and automatic backup of photo folders and
+chosen folders.
 
 ## Build
 
@@ -46,8 +47,8 @@ Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 |---|---|
 | `core/domain` | Entities and repository contracts |
 | `core/storage` | Storage provider contract, manifest format, hashing |
-| `core/database` | SQLDelight index, folders and tags, transfer queue, migrations |
-| `features/transfers` | Transfer engine, synchronization, previews, connection to storage |
+| `core/database` | SQLDelight index, folders and tags, transfer queue, backup state, migrations |
+| `features/transfers` | Transfer engine, backup, synchronization, previews, connection to storage |
 | `integrations/telegram/android` | TDLib session and storage provider |
 | `androidApp` | Compose UI, WorkManager, Keystore |
 

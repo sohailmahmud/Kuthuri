@@ -1,0 +1,73 @@
+-- Adds automatic backup.
+
+ALTER TABLE transfer_jobs ADD COLUMN backup_source TEXT;
+ALTER TABLE transfer_jobs ADD COLUMN backup_key TEXT;
+
+CREATE TABLE backup_profiles (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    -- Comma-separated; empty for all.
+    categories TEXT NOT NULL,
+    -- One pattern per line.
+    include_patterns TEXT NOT NULL,
+    exclude_patterns TEXT NOT NULL,
+    unmetered_only INTEGER NOT NULL,
+    charging_only INTEGER NOT NULL,
+    interval_hours INTEGER NOT NULL,
+    enabled INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX backup_profiles_by_account ON backup_profiles(account_id, created_at);
+
+CREATE TABLE backup_sources (
+    id TEXT NOT NULL PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES backup_profiles(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    name TEXT NOT NULL
+);
+
+CREATE INDEX backup_sources_by_profile ON backup_sources(profile_id);
+
+CREATE TABLE backup_items (
+    source_id TEXT NOT NULL REFERENCES backup_sources(id) ON DELETE CASCADE,
+    item_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    -- As found when it was last queued. A difference means that the file has changed.
+    size_bytes INTEGER NOT NULL,
+    modified_at INTEGER,
+    state TEXT NOT NULL,
+    -- What was stored last, also while a newer version is pending. Not foreign keys: the user may delete the file.
+    file_id TEXT,
+    version_id TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (source_id, item_key)
+);
+
+CREATE INDEX backup_items_by_state ON backup_items(source_id, state);
+
+CREATE TABLE backup_folders (
+    source_id TEXT NOT NULL REFERENCES backup_sources(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    folder_id TEXT NOT NULL,
+    PRIMARY KEY (source_id, path)
+);
+
+CREATE TABLE backup_runs (
+    id TEXT NOT NULL PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES backup_profiles(id) ON DELETE CASCADE,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    outcome TEXT NOT NULL,
+    total INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    message TEXT
+);
+
+CREATE INDEX backup_runs_by_profile ON backup_runs(profile_id, started_at);

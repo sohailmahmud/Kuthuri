@@ -4,10 +4,12 @@ package app.kuthuri.transfers
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.kuthuri.database.KuthuriDatabase
+import app.kuthuri.database.SqlBackupStore
 import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
 import app.kuthuri.database.SqlSyncJournal
 import app.kuthuri.domain.Account
+import app.kuthuri.domain.BackupProfile
 import app.kuthuri.domain.FileEntry
 import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileQuery
@@ -28,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import okio.FileSystem
 import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
 import okio.Path.Companion.toOkioPath
 import okio.Path.Companion.toPath
@@ -44,6 +47,13 @@ internal class RootedFileSystem(private val root: Path) : ForwardingFileSystem(S
     override fun onPathResult(path: Path, functionName: String) =
         ("/" + path.toString().removePrefix(root.toString()).removePrefix("/")).toPath()
 }
+
+internal data class SourceText(
+    val text: String,
+    val modifiedAt: Instant = Instant.fromEpochMilliseconds(5),
+    val mimeType: String = "text/plain",
+    val isUnreadable: Boolean = false,
+)
 
 /** One installation of the app. Its clock may be off by [clockError]. */
 internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "test", clockError: Duration = Duration.ZERO) {
@@ -79,6 +89,30 @@ internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "te
     fun newEngine() = TransferEngine(
         provider, store, store, sync, previews, inspector, fs, "/staging".toPath(), "/restored".toPath(), name, clock, dispatcher,
     )
+
+    val backups = SqlBackupStore(db, dispatcher)
+
+    /** Source folders of this device: file paths, relative to the source, and their content. */
+    val sources = mutableMapOf<String, MutableMap<String, SourceText>>()
+    private val scanner = SourceScanner { source ->
+        val files = sources[source.locator] ?: throw SourceUnavailableException("not there")
+        files.map { (path, file) ->
+            val parts = path.split('/')
+            SourceFile(path, parts.dropLast(1), parts.last(), file.mimeType, file.text.length.toLong(), file.modifiedAt) {
+                if (file.isUnreadable) throw IOException("unreadable")
+                Buffer().writeUtf8(file.text)
+            }
+        }
+    }
+    private fun newBackup() = BackupEngine(backups, library, store, engine, sync, provider, scanner, name, clock)
+    private var backup = newBackup()
+
+    fun restart() {
+        engine = newEngine()
+        backup = newBackup()
+    }
+
+    suspend fun backUp(profile: BackupProfile) = backup.run(account(), profile.id)
 
     suspend fun account(): Account = store.saveAccount("fake", "user", "box", clock.now())
 

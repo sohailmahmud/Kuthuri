@@ -34,4 +34,6 @@ data class TransferJob(
     val lastError: String?,
     /** Where a new file is placed, or null for the top level. */
     val folderId: FolderId? = null,
+    /** The source file, if a backup queued this. */
+    val backup: BackupItemId? = null,
 )

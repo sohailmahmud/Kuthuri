@@ -27,6 +27,12 @@ interface FileIndex {
         hash: ContentHash,
     ): FileVersion?
 
+    /**
+     * Finds a photo that is already stored under its original name, wherever the user has put it since, the trash
+     * included. Returns null for a file that is not from a photo source, whose place in its folders matters.
+     */
+    suspend fun findBackedUpPhoto(accountId: AccountId, item: BackupItemId, name: String, hash: ContentHash): FileVersion?
+
     suspend fun findAvailableObjects(accountId: AccountId, hash: ContentHash, sizeBytes: Long): List<RemoteRef>
 
     suspend fun setObjectStatus(accountId: AccountId, ref: RemoteRef, status: RemoteObjectStatus)
@@ -65,8 +71,12 @@ interface TransferStore {
 
     suspend fun find(id: JobId): TransferJob?
 
-    /** Moves the oldest queued job to RUNNING. The returned job shows its state from before the claim. */
-    suspend fun claimNext(accountId: AccountId, now: Instant): TransferJob?
+    /**
+     * Moves the oldest queued job to RUNNING, one the user asked for if there is any. The returned job shows its
+     * state from before the claim. Each backup has conditions of its own, such as Wi-Fi, so only uploads of the
+     * profile [backup] are taken, and none if it is null.
+     */
+    suspend fun claimNext(accountId: AccountId, backup: ProfileId?, now: Instant): TransferJob?
 
     /** Returns jobs left RUNNING by a dead process to the queue. */
     suspend fun requeueInterrupted()
@@ -75,6 +85,7 @@ interface TransferStore {
 
     suspend fun setProgress(id: JobId, bytesDone: Long)
 
+    /** Marks a job failed. For a backup the source file is marked instead, and the job goes. */
     suspend fun fail(id: JobId, error: String)
 
     /** Returns false if the job had already finished. */
@@ -83,7 +94,10 @@ interface TransferStore {
     /** Puts a failed job back in the queue with a fresh attempt budget. */
     suspend fun retry(id: JobId)
 
-    /** Completes a job and indexes its result in one transaction. */
+    /**
+     * Completes a job and indexes its result in one transaction. For a backup the source file is marked as stored,
+     * and the job goes, so that thousands of them do not bury the user's own transfers.
+     */
     suspend fun complete(
         id: JobId,
         outcome: TransferOutcome,

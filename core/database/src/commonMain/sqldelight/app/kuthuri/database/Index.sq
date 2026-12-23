@@ -156,6 +156,9 @@ WHERE v.account_id = :accountId AND v.sha256 = :sha256 AND v.name = :name
     AND f.folder_id IS :folderId AND f.trash_root IS NULL
 ORDER BY v.created_at LIMIT 1;
 
+selectVersionAnywhere:
+SELECT * FROM file_versions WHERE account_id = ? AND sha256 = ? AND name = ? ORDER BY created_at LIMIT 1;
+
 selectFilesToPurge:
 SELECT id FROM files WHERE account_id = ? AND purging = 1 ORDER BY id;
 

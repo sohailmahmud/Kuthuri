@@ -1,6 +1,5 @@
 package app.kuthuri.android
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -19,7 +18,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,8 +63,3 @@ fun SyncSheet(viewModel: ExplorerViewModel, onDone: () -> Unit) {
         }
     }
 }
-
-private fun relative(time: Instant): String =
-    DateUtils.getRelativeTimeSpanString(
-        time.toEpochMilliseconds(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
-    ).toString()
