@@ -38,7 +38,7 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
       - run: brew install xcodegen gperf ninja
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: tdlib
         with:
           path: iosApp/Frameworks
@@ -46,6 +46,12 @@ jobs:
       - name: TDLib
         if: steps.tdlib.outputs.cache-hit != 'true'
         run: PLATFORMS=iphonesimulator tools/tdlib/build-ios.sh
+      # At once, so that a failing test later on does not lose it.
+      - uses: actions/cache/save@v4
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        with:
+          path: iosApp/Frameworks
+          key: ${{ steps.tdlib.outputs.cache-primary-key }}
       - name: App
         run: |
           cd iosApp && xcodegen

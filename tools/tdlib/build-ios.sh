@@ -17,6 +17,10 @@ WORK=$(mkdir -p "${1:-$ROOT/build/tdlib-ios}" && cd "${1:-$ROOT/build/tdlib-ios}
 OUT=$ROOT/iosApp/Frameworks/TDJson.xcframework
 cd "$WORK"
 
+quietly() { # Shows what a command said only if it fails.
+    "$@" > "$WORK/last.log" 2>&1 || { tail -n 60 "$WORK/last.log" >&2; exit 1; }
+}
+
 checkout() { # directory, address, what to fetch, expected commit
     [ -d "$1" ] || git init -q "$1"
     if [ "$(git -C "$1" rev-parse -q --verify HEAD || true)" != "$4" ]; then
@@ -44,21 +48,21 @@ for platform in $PLATFORMS; do
         echo "== OpenSSL for $platform"
         mkdir -p "ssl-build-$platform"
         (cd "ssl-build-$platform" &&
-            ../openssl/Configure $target no-shared no-tests no-apps no-docs "$flag" --prefix="$ssl" --libdir=lib >/dev/null &&
-            make -s -j"$JOBS" build_libs >/dev/null && make -s install_dev >/dev/null)
+            quietly ../openssl/Configure $target no-shared no-tests no-apps no-docs "$flag" --prefix="$ssl" --libdir=lib &&
+            quietly make -s -j"$JOBS" build_libs && quietly make -s install_dev)
     fi
     # Part of TDLib's source is written by programs that have to run here.
     if [ ! -f generated ]; then
         echo "== Generated source"
-        cmake -G Ninja -S td -B generate -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$ssl" -DOPENSSL_USE_STATIC_LIBS=ON >/dev/null
-        cmake --build generate --target prepare_cross_compiling --parallel "$JOBS" >/dev/null
+        quietly cmake -G Ninja -S td -B generate -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$ssl" -DOPENSSL_USE_STATIC_LIBS=ON
+        quietly cmake --build generate --target prepare_cross_compiling --parallel "$JOBS"
         touch generated
     fi
     echo "== TDLib for $platform"
-    cmake -G Ninja -S td -B "build-$platform" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_SYSTEM_NAME=iOS \
+    quietly cmake -G Ninja -S td -B "build-$platform" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_SYSTEM_NAME=iOS \
         -DCMAKE_OSX_SYSROOT="$platform" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$MINIMUM \
         -DOPENSSL_FOUND=1 -DOPENSSL_INCLUDE_DIR="$ssl/include" -DOPENSSL_CRYPTO_LIBRARY="$ssl/lib/libcrypto.a" \
-        -DOPENSSL_SSL_LIBRARY="$ssl/lib/libssl.a" -DOPENSSL_LIBRARIES="$ssl/lib/libssl.a;$ssl/lib/libcrypto.a" >/dev/null
+        -DOPENSSL_SSL_LIBRARY="$ssl/lib/libssl.a" -DOPENSSL_LIBRARIES="$ssl/lib/libssl.a;$ssl/lib/libcrypto.a"
     cmake --build "build-$platform" --target tdjson_static --parallel "$JOBS"
     mkdir -p "merged/$platform"
     find "build-$platform" -name '*.a' -print0 | xargs -0 xcrun libtool -static -no_warning_for_no_symbols \
