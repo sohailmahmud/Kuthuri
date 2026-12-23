@@ -51,7 +51,7 @@ class LibraryTest {
     )
 
     private suspend fun add(vararg versions: FileVersion) =
-        store.record(account, versions.toList(), emptyList(), emptySet(), now)
+        store.record(account, versions.toList(), emptyList(), emptyMap(), now)
 
     private suspend fun add(name: String): FileId = version(name).also { add(it) }.fileId
 
@@ -104,9 +104,8 @@ class LibraryTest {
         library.move(account, Selection(setOf(add("A.tar.gz"))), target)
         assertEquals(listOf("A.tar (2).gz", "a.tar.gz"), names(FileScope.In(target)))
         assertFails(Reason.NAME_TAKEN) { library.renameFile(account, first, "a.tar (2).gz") }
-        add(".hidden")
-        add(".hidden")
-        assertTrue(".hidden (2)" in names())
+        library.move(account, Selection(setOf(add(".hidden"), add(".hidden"))), target)
+        assertTrue(".hidden (2)" in names(FileScope.In(target)))
     }
 
     @Test
@@ -185,7 +184,7 @@ class LibraryTest {
         val photo = version("b.jpg", 30, "image/jpeg", at = 1)
         val note = version("a.txt", 20, at = 3)
         val sheet = version("c.xlsx", 10, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", at = 2)
-        store.record(account, listOf(photo, note, sheet), listOf(RemoteObject(RemoteRef("r"), photo.hash, 30)), emptySet(), now)
+        store.record(account, listOf(photo, note, sheet), listOf(RemoteObject(RemoteRef("r"), photo.hash, 30)), emptyMap(), now)
         suspend fun order(sort: FileSort, down: Boolean = false) =
             list(FileQuery(FileScope.In(null), sort = sort, descending = down, limit = 9)).joinToString("") { it.name.take(1) }
         assertEquals("abc", order(FileSort.NAME))
@@ -228,6 +227,47 @@ class LibraryTest {
         }
     }
 
+    @Test
+    fun upgradingFromTheSecondReleaseSharesTheOrganisationMadeSoFar() {
+        val file = File.createTempFile("kuthuri", ".db")
+        try {
+            File("src/commonMain/sqldelight/databases/2.db").copyTo(file, overwrite = true)
+            val old = JdbcSqliteDriver("jdbc:sqlite:${file.path}", foreignKeys())
+            fun run(sql: String) = old.execute(null, sql, 0)
+            run("INSERT INTO accounts VALUES ('acc', 'telegram', '1', 'box', 5, 1)")
+            run("INSERT INTO folders VALUES ('top', 'acc', NULL, 'Top', 1, NULL), ('sub', 'acc', 'top', 'Sub', 2, NULL)")
+            for ((id, name, rest) in listOf(
+                Triple("f1", "renamed.txt", "'sub', 1, NULL"), Triple("f2", "f2.txt", "NULL, 0, 'f2'"),
+            )) {
+                run("INSERT INTO files(id, account_id, name, current_version_id, search_text, folder_id, favorite, trash_root, added_at) " +
+                    "VALUES ('$id', 'acc', '$name', 'v$id', '', $rest, 7)")
+                run("INSERT INTO file_versions(id, account_id, file_id, name, mime_type, sha256, size_bytes, created_at, device_id) " +
+                    "VALUES ('v$id', 'acc', '$id', '$id.txt', 'text/plain', '${"a".repeat(64)}', 7, 7, 'd')")
+            }
+            run("INSERT INTO tags VALUES ('t', 'acc', 'Été')")
+            run("INSERT INTO file_tags VALUES ('acc', 'f1', 't')")
+            KuthuriDatabase.Schema.migrate(old, 2, KuthuriDatabase.Schema.version)
+
+            val upgraded = KuthuriDatabase(old)
+            val acc = AccountId("acc")
+            runBlocking {
+                val changes = SqlSyncJournal(upgraded, Dispatchers.Unconfined).nextEntry(acc, 100)!!.changes
+                // A second device that knows the files but not how they were organised.
+                store.record(account, listOf(version("f1.txt").copy(VersionId("vf1"), FileId("f1")), version("f2.txt").copy(VersionId("vf2"), FileId("f2"))), emptyList(), emptyMap(), now)
+                SqlSyncJournal(db, Dispatchers.Unconfined).merge(account, changes)
+                assertEquals(listOf("renamed.txt"), names(FileScope.In(FolderId("sub")), "été"))
+                assertEquals(listOf("f2.txt"), names(FileScope.Trash))
+                assertEquals(listOf("Top", "Sub"), library.observePath(account, FolderId("sub")).first().map { it.name })
+                val here = SqlFileLibrary(upgraded, old, Dispatchers.Unconfined)
+                here.removeTag(acc, FileId("f1"), here.observeTags(acc).first().single().id)
+                assertEquals(emptyList(), here.observeTags(acc).first())
+            }
+            old.close()
+        } finally {
+            file.delete()
+        }
+    }
+
     /** The blueprint's targets are 200 ms to list and 500 ms to search on a phone; this allows a quarter of each. */
     @Test
     fun staysFastWithAHundredThousandFiles() = test {
@@ -252,11 +292,18 @@ class LibraryTest {
         assertEquals(100_000, plan.value)
     }
 
+    /** Files other devices named alike keep their names, so that every device shows the same ones. */
     @Test
-    fun rebuildingManyFilesWithOneNameStaysFast() = test {
-        val time = measureTime { add(*Array(5_000) { version("image.jpg") }) }
+    fun manyFilesWithOneNameStayFastAndAreNumberedOnceMovedHere() = test {
+        val target = folder("t")
+        val files = Array(5_000) { version("image.jpg") }
+        val time = measureTime {
+            add(*files)
+            assertEquals(setOf("image.jpg"), list(FileQuery(FileScope.In(null), limit = 9_999)).map { it.name }.toSet())
+            library.move(account, Selection(files.map { it.fileId }.toSet()), target)
+        }
         println("5,000 equal names: $time")
-        assertEquals(5_000, list(FileQuery(FileScope.In(null), limit = 9_999)).map { it.name }.toSet().size)
+        assertEquals(5_000, list(FileQuery(FileScope.In(target), limit = 9_999)).map { it.name }.toSet().size)
         assertTrue(time < 20_000.milliseconds)
     }
 }

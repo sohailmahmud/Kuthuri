@@ -32,7 +32,7 @@
     <string name="check_storage">Check storage</string>
     <string name="sign_out">Sign out</string>
     <string name="sign_out_question">Sign out of Telegram?</string>
-    <string name="sign_out_explanation">Your stored files stay in your Telegram account. Folders, tags and favorites stay on this device.</string>
+    <string name="sign_out_explanation">Your stored files stay in your Telegram account. So do folders, tags and favorites once they have synced.</string>
     <string name="files">Files</string>
     <string name="favorites">Favorites</string>
     <string name="trash">Trash</string>
@@ -115,4 +115,30 @@
 
     <string name="channel_transfers">File transfers</string>
     <string name="notification_title">Transferring files</string>
+
+    <string name="sync">Devices and sync</string>
+    <string name="sync_now">Sync now</string>
+    <string name="synced">Up to date</string>
+    <string name="last_synced">Last synced: %1$s</string>
+    <string name="never_synced">Not synced yet</string>
+    <string name="devices">Devices</string>
+    <string name="this_device">This device</string>
+    <string name="last_change">Last change: %1$s</string>
+    <plurals name="pending_changes">
+        <item quantity="one">%1$d change waiting to be sent</item>
+        <item quantity="other">%1$d changes waiting to be sent</item>
+    </plurals>
+    <plurals name="conflicts">
+        <item quantity="one">%1$d file needs you to choose a version</item>
+        <item quantity="other">%1$d files need you to choose a version</item>
+    </plurals>
+    <string name="conflicting">Needs a choice</string>
+    <string name="choose_version">Choose a version</string>
+    <string name="conflict_explanation">This file was changed on one device without knowing of a change or deletion on another. Nothing was lost. Choose the version to use; the others stay in the history.</string>
+    <string name="versions">Versions</string>
+    <string name="add_version">Add new version</string>
+    <string name="use_version">Use this version</string>
+    <string name="version_current">Current</string>
+    <string name="version_candidate">Choose one</string>
+    <string name="version_chosen">This version becomes current once Telegram has it.</string>
 </resources>

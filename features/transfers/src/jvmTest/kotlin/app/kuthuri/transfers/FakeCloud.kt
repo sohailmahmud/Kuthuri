@@ -3,7 +3,6 @@ package app.kuthuri.transfers
 import app.kuthuri.domain.RemoteRef
 import app.kuthuri.storage.Manifest
 import app.kuthuri.storage.ManifestCodec
-import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageContainer
 import app.kuthuri.storage.StorageException
@@ -12,6 +11,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import okio.ByteString
 import okio.FileSystem
@@ -58,7 +58,7 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
     override suspend fun upload(
         containerRef: String,
         file: Path,
-        manifest: ObjectManifest,
+        manifest: Manifest,
         preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef {
@@ -74,9 +74,20 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
         return ref
     }
 
-    override suspend fun publish(containerRef: String, manifest: Manifest) = cloud.put(manifest, null)
+    /** Runs before a record without content is stored; throw to fail it. */
+    var beforePublish: suspend (Manifest) -> Unit = {}
+
+    /** Runs once a record without content is stored, before the caller hears about it. */
+    var afterPublish: suspend (Manifest) -> Unit = {}
+    var downloads = 0
+
+    override suspend fun publish(containerRef: String, manifest: Manifest): RemoteRef {
+        beforePublish(manifest)
+        return cloud.put(manifest, null).also { afterPublish(manifest) }
+    }
 
     override suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path {
+        downloads++
         val content = cloud.messages.find { it.ref == ref }?.content ?: throw StorageException.NotFound("gone")
         val path = "/cache/${ref.value.substringAfter(':')}".toPath()
         fs.createDirectories(path.parent!!)
@@ -111,12 +122,20 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
         cloud.messages.removeAll { it.ref == ref }
     }
 
-    override fun enumerate(containerRef: String): Flow<RemoteEntry> = flow {
-        cloud.messages.reversed().forEachIndexed { i, m ->
+    /** Entries read, to tell a partial read from a complete one. */
+    var read = 0
+
+    override fun enumerate(containerRef: String, after: RemoteRef?): Flow<RemoteEntry> = flow {
+        fun RemoteRef.number() = value.substringAfter(':').toInt()
+        val newer = cloud.messages.filter { after == null || it.ref.number() > after.number() }
+        newer.reversed().forEachIndexed { i, m ->
             if (i == enumerateFailsAfter) throw StorageException.Transient("connection lost")
+            read++
             emit(RemoteEntry(m.ref, ManifestCodec.decode(m.text)!!, m.at))
         }
     }
+
+    override fun changes(containerRef: String): Flow<Unit> = emptyFlow()
 
     companion object {
         suspend fun hang(): Nothing = awaitCancellation()

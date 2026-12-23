@@ -13,6 +13,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import app.kuthuri.domain.Account
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
 import app.kuthuri.transfers.DrainResult
@@ -27,6 +28,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+
+/** Waits for storage to be usable, or to need the user. Returns null if neither happens in time. */
+internal suspend fun awaitStorage(coordinator: StorageCoordinator, auth: AuthGateway): StorageStatus? =
+    withTimeoutOrNull(2.minutes) {
+        combine(coordinator.status, auth.state, ::Pair).first { (status, auth) ->
+            val needsUser = auth !is AuthState.Ready && auth !is AuthState.Initializing && auth !is AuthState.SigningOut
+            status is StorageStatus.Ready || status is StorageStatus.Failed || needsUser
+        }.first
+    }
+
+internal val StorageStatus.account: Account? get() = (this as? StorageStatus.Ready)?.account
 
 /** Drains the transfer queue. WorkManager starts it again if the process dies or the network drops. */
 class TransferWorker(context: Context, parameters: WorkerParameters) :
@@ -43,12 +55,8 @@ class TransferWorker(context: Context, parameters: WorkerParameters) :
             // Android refuses foreground services started from the background. Carry on within the normal time limit.
         }
         // A fresh process has to reopen the session first. If sign-in is needed, KuthuriApp enqueues work after it.
-        val status = withTimeoutOrNull(2.minutes) {
-            combine(coordinator.status, auth.state, ::Pair).first { (status, auth) ->
-                status is StorageStatus.Ready || status is StorageStatus.Failed || auth.needsUser()
-            }.first
-        } ?: return Result.retry()
-        val account = (status as? StorageStatus.Ready)?.account ?: return Result.success()
+        val status = awaitStorage(coordinator, auth) ?: return Result.retry()
+        val account = status.account ?: return Result.success()
 
         when (val result = engine.drain(account)) {
             DrainResult.Finished, DrainResult.SignedOut -> Unit
@@ -56,9 +64,6 @@ class TransferWorker(context: Context, parameters: WorkerParameters) :
         }
         return Result.success()
     }
-
-    private fun AuthState.needsUser() =
-        this !is AuthState.Ready && this !is AuthState.Initializing && this !is AuthState.SigningOut
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)

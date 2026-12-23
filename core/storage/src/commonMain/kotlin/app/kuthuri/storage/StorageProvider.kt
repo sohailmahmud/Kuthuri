@@ -1,5 +1,6 @@
 package app.kuthuri.storage
 
+import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteRef
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -8,7 +9,11 @@ import okio.Path
 
 data class StorageContainer(val accountKey: String, val ref: String)
 
-data class RemoteEntry(val ref: RemoteRef, val manifest: Manifest, val uploadedAt: Instant)
+data class RemoteEntry(val ref: RemoteRef, val manifest: Manifest, val uploadedAt: Instant) {
+    /** The content this entry holds, if it is a file's. */
+    fun toRemoteObject(): RemoteObject? = (manifest as? ObjectManifest)?.takeIf { it.kind == ManifestKind.OBJECT }
+        ?.let { RemoteObject(ref, it.version.hash, it.version.sizeBytes) }
+}
 
 /**
  * Remote storage. Every operation throws [StorageException] on failure.
@@ -29,7 +34,7 @@ interface StorageProvider {
     suspend fun upload(
         containerRef: String,
         file: Path,
-        manifest: ObjectManifest,
+        manifest: Manifest,
         preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef
@@ -50,8 +55,11 @@ interface StorageProvider {
 
     suspend fun delete(ref: RemoteRef)
 
-    /** Everything this app stored in the container, newest first. */
-    fun enumerate(containerRef: String): Flow<RemoteEntry>
+    /** Everything this app stored in the container after [after], or ever if null, newest first. */
+    fun enumerate(containerRef: String, after: RemoteRef? = null): Flow<RemoteEntry>
+
+    /** Emits when something may have been added to the container, by any device. Fails when the session ends. */
+    fun changes(containerRef: String): Flow<Unit>
 }
 
 sealed class StorageException(message: String, cause: Throwable? = null) : Exception(message, cause) {

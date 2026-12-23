@@ -37,7 +37,7 @@ class StorageCoordinator(
     private val auth: AuthGateway,
     private val provider: StorageProvider,
     private val index: FileIndex,
-    private val recovery: IndexRecovery,
+    private val sync: SyncEngine,
     private val clock: Clock,
 ) {
     private val mutableStatus = MutableStateFlow<StorageStatus>(StorageStatus.SignedOut)
@@ -66,7 +66,7 @@ class StorageCoordinator(
                 if (account.lastFullScanAt == null) {
                     // Uploading before this finishes would miss duplicates already stored by other devices.
                     mutableStatus.value = StorageStatus.BuildingIndex
-                    recovery.run(account)
+                    sync.refresh(account)
                 }
                 mutableStatus.value = StorageStatus.Ready(account)
                 return

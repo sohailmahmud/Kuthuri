@@ -15,22 +15,33 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.performTextInput
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import app.kuthuri.domain.AuthException
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
+import app.kuthuri.domain.Change
+import app.kuthuri.domain.ContentHash
+import app.kuthuri.domain.DeviceId
+import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.domain.VersionId
+import app.kuthuri.storage.JournalPayload
+import app.kuthuri.storage.JournalPayloadCodec
+import app.kuthuri.storage.JournalRecord
 import app.kuthuri.storage.Manifest
 import app.kuthuri.storage.ManifestCodec
+import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageContainer
@@ -46,14 +57,17 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okio.ByteString.Companion.toByteString
 import okio.Path
 import okio.Path.Companion.toOkioPath
 import org.junit.Rule
@@ -278,6 +292,57 @@ class AppTest {
         assertEquals(1, provider.size)
     }
 
+    @Test
+    fun choosesBetweenVersionsMadeOnTwoDevices() {
+        val (viewModel, drain) = openExplorer()
+        scope.launch { viewModel.jobs.collect {} }
+        viewModel.addFile("plan.txt", "first".toByteArray(), "text/plain")
+        waitForJobs(viewModel, 1)
+        drain()
+        waitForText("plan.txt")
+        val account = (KoinPlatform.getKoin().get<StorageCoordinator>().status.value as StorageStatus.Ready).account
+        val index = KoinPlatform.getKoin().get<FileIndex>()
+        val first = viewModel.listing.value!!.files.single().version
+
+        // Another device introduces itself and stores a version, not knowing of the one added here next.
+        val tablet = DeviceId("33333333-3333-4333-8333-333333333333")
+        val text = "from the tablet".toByteArray()
+        val theirs = first.copy(
+            id = VersionId("44444444-4444-4444-8444-444444444444"), deviceId = tablet, sizeBytes = text.size.toLong(),
+            hash = ContentHash(text.toByteString().sha256().hex()), parents = listOf(first.id),
+            createdAt = first.createdAt + 1.minutes,
+        )
+        provider.put(ObjectManifest(ManifestKind.OBJECT, theirs), text)
+        val name = Change(tablet.value, "v.name", "Tablet", 1, tablet)
+        val payload = JournalPayloadCodec.encode(JournalPayload(listOf(name)))
+        provider.put(JournalRecord(tablet, 1, JournalRecord.Body.Inline(payload)), null)
+        File(app.cacheDir, "edited.txt").writeText("from here")
+        types[Uri.parse("content://test/edited.txt")] = "text/plain"
+        viewModel.addVersion(viewModel.listing.value!!.files.single(), Uri.parse("content://test/edited.txt"))
+        waitForJobs(viewModel, 2)
+        drain()
+
+        clickIcon(R.string.more)
+        click(R.string.sync)
+        click(R.string.sync_now)
+        waitForText("Tablet")
+        waitForText(app.resources.getQuantityString(R.plurals.conflicts, 1, 1))
+        screenshot("sync")
+        compose.onNodeWithText(app.resources.getQuantityString(R.plurals.conflicts, 1, 1)).performClick()
+        waitForText(app.getString(R.string.choose_version))
+        screenshot("conflict-list")
+        compose.onNodeWithText("plan.txt").performClick()
+        waitForText(app.getString(R.string.conflict_explanation))
+        screenshot("conflict")
+        // Newest first: the tablet's, this device's, the original.
+        compose.onAllNodesWithText(app.getString(R.string.use_version))[1].performScrollTo().performClick()
+        waitForJobs(viewModel, 3)
+        drain()
+        waitFor { viewModel.details.value?.entry?.hasConflict == false }
+        assertEquals("from here".length.toLong(), viewModel.details.value!!.entry.version.sizeBytes)
+        assertEquals(4, runBlocking { index.versions(account.id, first.fileId) }.size)
+    }
+
     private class FakeAuth : AuthGateway {
         override val state = MutableStateFlow<AuthState>(AuthState.Initializing)
         var phone = ""
@@ -315,28 +380,32 @@ class AppTest {
     }
 
     private class MemoryProvider(private val cache: File) : StorageProvider {
-        private val stored = mutableMapOf<RemoteRef, Pair<String, ByteArray>>()
+        private val stored = linkedMapOf<RemoteRef, Pair<String, ByteArray?>>()
+        private var nextId = 1
         override val id = "memory"
         override val maxObjectBytes = 1_000_000L
-        val size get() = stored.size
+        /** Objects with content. */
+        val size get() = stored.values.count { it.second != null }
 
         override suspend fun connect(knownContainer: suspend (String) -> String?) = StorageContainer("me", "box")
 
         override suspend fun upload(
             containerRef: String,
             file: Path,
-            manifest: ObjectManifest,
+            manifest: Manifest,
             preview: Path?,
             onProgress: suspend (Long) -> Unit,
-        ): RemoteRef = RemoteRef("${stored.size}").also {
-            stored[it] = ManifestCodec.encode(manifest) to file.toFile().readBytes()
-        }
+        ): RemoteRef = put(manifest, file.toFile().readBytes())
 
-        override suspend fun publish(containerRef: String, manifest: Manifest) = RemoteRef("tombstone")
+        override suspend fun publish(containerRef: String, manifest: Manifest) = put(manifest, null)
+
+        fun put(manifest: Manifest, content: ByteArray?) = RemoteRef("${nextId++}").also {
+            stored[it] = ManifestCodec.encode(manifest) to content
+        }
 
         override suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path =
             File(cache, ref.value).apply {
-                writeBytes((stored[ref] ?: throw StorageException.NotFound("gone")).second)
+                writeBytes((stored[ref] ?: throw StorageException.NotFound("gone")).second!!)
             }.toOkioPath()
 
         override suspend fun releaseDownload(ref: RemoteRef) = Unit
@@ -345,8 +414,11 @@ class AppTest {
         override suspend fun delete(ref: RemoteRef) {
             stored.remove(ref)
         }
-        override fun enumerate(containerRef: String) = flow {
-            for ((ref, value) in stored) {
+        override fun changes(containerRef: String) = emptyFlow<Unit>()
+
+        override fun enumerate(containerRef: String, after: RemoteRef?) = flow {
+            val newer = stored.toList().reversed().filter { (ref, _) -> after == null || ref.value.toInt() > after.value.toInt() }
+            for ((ref, value) in newer) {
                 emit(RemoteEntry(ref, ManifestCodec.decode(value.first)!!, Clock.System.now()))
             }
         }

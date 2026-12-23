@@ -6,26 +6,39 @@ import app.cash.sqldelight.db.SqlDriver
 import app.kuthuri.database.KuthuriDatabase
 import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
+import app.kuthuri.database.SqlSyncJournal
 import app.kuthuri.database.openAndroidDriver
+import app.kuthuri.domain.Account
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileLibrary
+import app.kuthuri.domain.SyncJournal
 import app.kuthuri.domain.TransferStore
+import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.telegram.TelegramConfig
 import app.kuthuri.telegram.TelegramSession
 import app.kuthuri.telegram.TelegramStorageProvider
-import app.kuthuri.transfers.IndexRecovery
 import app.kuthuri.transfers.MediaInspector
 import app.kuthuri.transfers.PreviewStore
 import app.kuthuri.transfers.StorageCoordinator
-import app.kuthuri.transfers.StorageStatus
+import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
 import java.util.Locale
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -55,8 +68,24 @@ class KuthuriApp : Application() {
         coordinator.start(scope)
         scope.launch {
             // Covers both launch and a new sign-in after a revoked session.
-            coordinator.status.collect { if (it is StorageStatus.Ready) TransferWorker.enqueue(this@KuthuriApp) }
+            coordinator.status.collectLatest { status -> status.account?.let { keepInStep(it) } }
         }
+    }
+
+    /** Syncs after changes here, and after changes elsewhere for as long as this process lives. */
+    @OptIn(FlowPreview::class)
+    private suspend fun keepInStep(account: Account) = coroutineScope {
+        TransferWorker.enqueue(this@KuthuriApp)
+        val here = get<SyncJournal>().observePending(account.id).filterNotNull().map {}
+        val elsewhere = get<StorageProvider>().changes(account.containerRef)
+            // The session ended. This starts again once there is a new one.
+            .catch { if (it !is StorageException) throw it }
+        merge(here, elsewhere).onStart { emit(Unit) }.debounce(SYNC_DELAY).collect { SyncWorker.request(this@KuthuriApp) }
+    }
+
+    private companion object {
+        /** Lets a burst of changes travel together. */
+        val SYNC_DELAY = 2.seconds
     }
 }
 
@@ -82,13 +111,17 @@ internal val appModule = module {
     single<SqlDriver> { openAndroidDriver(androidContext()) }
     single { KuthuriDatabase(get()) }
     single { SqlIndexStore(get(), Dispatchers.IO) } binds arrayOf(FileIndex::class, TransferStore::class)
-    single<FileLibrary> { SqlFileLibrary(get(), get(), Dispatchers.IO) }
+    single<FileLibrary> { SqlFileLibrary(get(), get(), Dispatchers.IO, get()) }
     single<MediaInspector> { AndroidMediaInspector() }
     single {
         val directory = androidContext().noBackupFilesDir.toOkioPath() / "previews"
         PreviewStore(get(), get(), FileSystem.SYSTEM, directory, Dispatchers.IO)
     }
-    single { IndexRecovery(get(), get(), get()) }
+    single<SyncJournal> { SqlSyncJournal(get(), Dispatchers.IO) }
+    single {
+        val outbox = androidContext().noBackupFilesDir.toOkioPath() / "outbox"
+        SyncEngine(get(), get(), get(), FileSystem.SYSTEM, outbox, deviceName(), get(), Dispatchers.IO)
+    }
     single { StorageCoordinator(get(), get(), get(), get(), get()) }
     single {
         val files = androidContext().noBackupFilesDir.toOkioPath()
@@ -96,7 +129,7 @@ internal val appModule = module {
             provider = get(),
             index = get(),
             transfers = get(),
-            recovery = get(),
+            sync = get(),
             previews = get(),
             inspector = get(),
             fileSystem = FileSystem.SYSTEM,
@@ -108,7 +141,7 @@ internal val appModule = module {
         )
     }
     viewModel { SignInViewModel(get()) }
-    viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get()) }
+    viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get(), get(), get()) }
 }
 
 private fun deviceName() = "${Build.MANUFACTURER} ${Build.MODEL}"

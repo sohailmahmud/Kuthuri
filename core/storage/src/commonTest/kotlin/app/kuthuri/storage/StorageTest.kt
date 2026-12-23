@@ -1,5 +1,6 @@
 package app.kuthuri.storage
 
+import app.kuthuri.domain.Change
 import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileId
@@ -15,6 +16,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.SYSTEM
 
@@ -47,6 +50,8 @@ class StorageTest {
     fun roundTripsTombstones() {
         val tombstone = Tombstone(
             FileId("22222222-2222-4222-8222-222222222222"),
+            // As many as one may list.
+            (100 until 100 + Tombstone.MAX_VERSIONS).map { VersionId("11111111-1111-4111-8111-111111111$it") }.toSet(),
             Instant.fromEpochMilliseconds(5),
             DeviceId("33333333-3333-4333-8333-333333333333"),
         )
@@ -54,6 +59,32 @@ class StorageTest {
         assertEquals(tombstone, ManifestCodec.decode(text))
         assertNull(ManifestCodec.decode(text.replace("22222222-2222", "not-a-uuid")))
         assertNull(ManifestCodec.decode(text.replace("\"v\":1", "\"v\":2")))
+    }
+
+    @Test
+    fun roundTripsJournalRecordsUpToTheInlineLimit() {
+        val device = DeviceId("33333333-3333-4333-8333-333333333333")
+        val inline = JournalRecord.Body.Inline(ByteArray(JournalRecord.MAX_INLINE_BYTES) { it.toByte() }.toByteString())
+        for (record in listOf(
+            JournalRecord(device, Long.MAX_VALUE, inline),
+            JournalRecord(device, 0, JournalRecord.Body.Attached(ContentHash("a".repeat(64)), 5_000_000)),
+        )) {
+            assertEquals(record, ManifestCodec.decode(ManifestCodec.encode(record)))
+        }
+    }
+
+    @Test
+    fun journalPayloadsRoundTripAndDamageIsRefused() {
+        val id = "22222222-2222-4222-8222-222222222222"
+        val device = DeviceId("33333333-3333-4333-8333-333333333333")
+        fun payload(id: String, stamp: Long) =
+            JournalPayload(listOf(Change(id, "f.name", "কুঠুরি \u2028", stamp, device)), mapOf(device to 7))
+        val bytes = JournalPayloadCodec.encode(payload(id, 5))
+        assertEquals(payload(id, 5), JournalPayloadCodec.decode(bytes))
+        assertNull(JournalPayloadCodec.decode(bytes.substring(0, bytes.size - 12)))
+        assertNull(JournalPayloadCodec.decode("junk".encodeUtf8()))
+        assertNull(JournalPayloadCodec.decode(JournalPayloadCodec.encode(payload("../x", 5))))
+        assertNull(JournalPayloadCodec.decode(JournalPayloadCodec.encode(payload(id, Long.MAX_VALUE))))
     }
 
     @Test
@@ -67,7 +98,9 @@ class StorageTest {
 
     @Test
     fun longestFileSystemNameFits() {
-        ManifestCodec.encode(manifest("x".repeat(255)))
+        val longest = manifest("x".repeat(255))
+        val merged = longest.version.copy(parents = List(4) { VersionId("11111111-1111-4111-8111-111111111111") })
+        assertEquals(longest.copy(version = merged), ManifestCodec.decode(ManifestCodec.encode(longest.copy(version = merged))))
         assertFailsWith<StorageException.Rejected> { ManifestCodec.encode(manifest("x".repeat(700))) }
     }
 

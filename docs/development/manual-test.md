@@ -21,3 +21,11 @@ spare account.
 12. **Delete forever:** add a file and a renamed copy, then delete the first for good. The copy still downloads. Delete
     the copy as well, and the document disappears from the channel.
 13. **Open:** download a photo and a PDF and open each in another app.
+14. **Sync:** with two devices signed in to one account, make folders, move, rename and tag on one. The other follows
+    within seconds while open. Reinstall one: everything comes back organised as before.
+15. **Offline edits:** put both in airplane mode, rename one file differently on each, and reconnect. Both show the
+    later name.
+16. **Conflict:** offline on both, add a new version of one file on each, and reconnect. Both devices ask for a choice.
+    Choose on one; the other follows, and all versions still download.
+17. **Upgrade with folders:** install the Phase 3 build, organise files, then install this one over it. The
+    organisation is kept and reaches a second device.

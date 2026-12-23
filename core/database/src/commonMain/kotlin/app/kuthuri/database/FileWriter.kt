@@ -9,39 +9,81 @@ import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.MediaInfo
 import app.kuthuri.domain.VersionId
+import app.kuthuri.domain.isConflicted
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
-/** Rules for file rows shared by indexing and by the user's own changes. Call inside a transaction. */
-internal class FileWriter(db: KuthuriDatabase) {
+/** Rules for files and their versions, shared by indexing and by the user's own changes. Call inside a transaction. */
+internal class FileWriter(db: KuthuriDatabase, private val state: SyncedState) {
     private val index = db.indexQueries
     private val library = db.libraryQueries
 
-    /** Adds a version, and its file if new, in [folderId] or at the top level if that folder is gone. */
-    fun insert(accountId: AccountId, v: FileVersion, folderId: FolderId?) {
+    /** Adds a version made on this device. A new file goes in [folderId], or the top level if that folder is gone. */
+    fun insertLocal(accountId: AccountId, v: FileVersion, folderId: FolderId?, now: Instant) {
+        if (!index.fileExists(accountId.value, v.fileId.value).executeAsOne()) {
+            val folder = folderId?.takeIf { state.isLiveFolder(accountId, it) }
+            val name = availableName(accountId, folder, v.name, v.fileId)
+            state.set(accountId, v.fileId.value, Property.FILE_FOLDER, folder?.value.orEmpty(), now)
+            if (name != v.name) state.set(accountId, v.fileId.value, Property.FILE_NAME, name, now)
+        }
+        insert(accountId, v)
+    }
+
+    /**
+     * Adds a version, and its file if new, placed where its settings say. Two devices may have used the same name in
+     * the same folder. Both files keep it: renaming one here would make devices disagree about what it is called.
+     */
+    fun insert(accountId: AccountId, v: FileVersion) {
         val account = accountId.value
         val category = FileCategory.of(v.mimeType).name
         val created = v.createdAt.toEpochMilliseconds()
-        if (index.fileExists(account, v.fileId.value).executeAsOne()) {
-            index.updateCurrentVersion(v.id.value, category, v.sizeBytes, created, account, v.fileId.value)
-        } else {
-            val folder = folderId?.takeIf { isLiveFolder(accountId, it) }
-            val name = availableName(accountId, folder, v.name, v.fileId)
-            index.insertFile(
-                v.fileId.value, account, folder?.value, name, searchText(name, emptyList()), v.id.value, category,
-                v.sizeBytes, created,
-            )
-        }
-        index.insertVersion(
+        val isNewFile = !index.fileExists(account, v.fileId.value).executeAsOne()
+        if (isNewFile) index.insertFile(v.fileId.value, account, v.id.value, category, v.sizeBytes, created)
+        val inserted = index.insertVersion(
             v.id.value, account, v.fileId.value, v.name, v.mimeType, v.hash.hex, v.sizeBytes,
             v.modifiedAt?.toEpochMilliseconds(), created, v.deviceId.value,
             v.media?.takenAt?.toEpochMilliseconds(), v.media?.width?.toLong(), v.media?.height?.toLong(),
-            v.media?.duration?.inWholeMilliseconds,
-        )
+            v.media?.duration?.inWholeMilliseconds, v.parents.joinToString(",") { it.value },
+        ).value > 0
+        if (!inserted) return
+        if (!isNewFile) {
+            index.updateCurrentVersion(v.id.value, category, v.sizeBytes, created, account, v.fileId.value)
+            // The user had not seen this version when asking to delete the file for good. It stays in the trash.
+            library.setPurging(0, account, v.fileId.value)
+        }
+        if (!isNewFile || v.parents.isNotEmpty()) refreshConflict(accountId, v.fileId)
+        state.projectFile(accountId, v.fileId)
     }
 
-    fun isLiveFolder(accountId: AccountId, id: FolderId): Boolean =
-        library.selectFolder(accountId.value, id.value).executeAsOneOrNull()?.let { it.trash_root == null } ?: false
+    fun versions(accountId: AccountId, fileId: FileId): List<FileVersion> =
+        index.selectVersionsOfFile(accountId.value, fileId.value).executeAsList().map { it.toDomain() }
+
+    private fun refreshConflict(accountId: AccountId, fileId: FileId) =
+        index.setConflict(if (versions(accountId, fileId).isConflicted()) 1 else 0, accountId.value, fileId.value)
+
+    /** Applies another device's deletion of [ids], or of every version if null. */
+    fun deleteVersions(accountId: AccountId, fileId: FileId, ids: Set<VersionId>?) {
+        val file = library.selectFile(accountId.value, fileId.value).executeAsOneOrNull() ?: return
+        // A file this device is purging still has remote objects to delete, so it is kept until that is done.
+        if (file.purging == 1L) return
+        val (gone, left) = versions(accountId, fileId).partition { ids == null || it.id in ids }
+        if (left.isEmpty()) return forget(accountId, fileId)
+        if (gone.isEmpty()) return
+        gone.forEach { index.deleteVersion(accountId.value, fileId.value, it.id.value) }
+        val newest = left.first()
+        index.setCurrentVersion(
+            newest.id.value, FileCategory.of(newest.mimeType).name, newest.sizeBytes,
+            newest.createdAt.toEpochMilliseconds(), accountId.value, fileId.value,
+        )
+        refreshConflict(accountId, fileId)
+        state.projectFile(accountId, fileId)
+    }
+
+    fun forget(accountId: AccountId, fileId: FileId) {
+        index.deleteFile(accountId.value, fileId.value)
+        state.forget(accountId, fileId)
+        library.deleteUnusedTags(accountId.value)
+    }
 
     /** Returns [name], or "name (2).ext" and so on if another file in the folder has it. */
     fun availableName(accountId: AccountId, folderId: FolderId?, name: String, fileId: FileId): String =
@@ -70,28 +112,21 @@ internal class FileWriter(db: KuthuriDatabase) {
         while (taken("$stem ($n)$extension")) n++
         return "$stem ($n)$extension"
     }
-
-    fun refreshSearchText(accountId: AccountId, fileId: FileId) {
-        val file = library.selectFile(accountId.value, fileId.value).executeAsOneOrNull() ?: return
-        val tags = library.selectTagsOfFile(accountId.value, fileId.value).executeAsList().map { it.name }
-        library.setSearchText(searchText(file.name, tags), accountId.value, fileId.value)
-    }
-
-    private fun searchText(name: String, tags: List<String>) = (listOf(name) + tags).joinToString("\n").lowercase()
 }
 
 internal fun fileVersion(
     id: String, fileId: String, name: String, mime: String, sha: String, size: Long, modified: Long?, created: Long,
-    device: String, taken: Long?, width: Long?, height: Long?, duration: Long?,
+    device: String, taken: Long?, width: Long?, height: Long?, duration: Long?, parents: String,
 ) = FileVersion(
     VersionId(id), FileId(fileId), name, mime, ContentHash(sha), size,
     modified?.let(Instant::fromEpochMilliseconds), Instant.fromEpochMilliseconds(created), DeviceId(device),
     MediaInfo(
         taken?.let(Instant::fromEpochMilliseconds), width?.toInt(), height?.toInt(), duration?.milliseconds,
     ).takeIf { it != MediaInfo() },
+    parents.split(',').filter { it.isNotEmpty() }.map(::VersionId),
 )
 
 internal fun File_versions.toDomain() = fileVersion(
     id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id,
-    taken_at, width, height, duration_ms,
+    taken_at, width, height, duration_ms, parents,
 )

@@ -1,0 +1,96 @@
+-- The user's organisation of their files: one row for each setting of each file, folder and device. The row with the
+-- highest stamp wins, then the highest device id. See docs/telegram/storage-format.md for the properties.
+CREATE TABLE sync_state (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    entity_id TEXT NOT NULL,
+    property TEXT NOT NULL,
+    value TEXT NOT NULL,
+    stamp INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    -- The journal entry that carries this device's change; NULL until one does, and 0 for another device's change.
+    seq INTEGER,
+    PRIMARY KEY (account_id, entity_id, property)
+);
+
+CREATE INDEX sync_state_unpublished ON sync_state(account_id, stamp) WHERE seq IS NULL;
+CREATE INDEX sync_state_by_entry ON sync_state(account_id, seq) WHERE seq > 0;
+CREATE INDEX sync_state_by_folder ON sync_state(account_id, value) WHERE property = 'f.folder';
+CREATE INDEX sync_state_folders ON sync_state(account_id, entity_id) WHERE property IN ('d.parent', 'd.name', 'd.trash', 'd.deleted');
+
+CREATE TABLE sync_devices (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    has_gap INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    PRIMARY KEY (account_id, device_id)
+);
+
+selectSetting:
+SELECT * FROM sync_state WHERE account_id = ? AND entity_id = ? AND property = ?;
+
+selectSettings:
+SELECT * FROM sync_state WHERE account_id = ? AND entity_id = ?;
+
+putSetting:
+INSERT OR REPLACE INTO sync_state(account_id, entity_id, property, value, stamp, device_id, seq) VALUES ?;
+
+deleteSettings:
+DELETE FROM sync_state WHERE account_id = ? AND entity_id = ?;
+
+selectFolderSettings:
+SELECT * FROM sync_state WHERE account_id = ? AND property IN ('d.parent', 'd.name', 'd.trash', 'd.deleted');
+
+selectFilesPlacedIn:
+SELECT entity_id FROM sync_state WHERE account_id = ? AND property = 'f.folder' AND value = ?;
+
+selectUnpublished:
+SELECT * FROM sync_state WHERE account_id = ? AND seq IS NULL ORDER BY stamp LIMIT ?;
+
+selectEntry:
+SELECT * FROM sync_state WHERE account_id = :accountId AND seq = :seq AND seq > 0;
+
+assignToEntry:
+UPDATE sync_state SET seq = ? WHERE account_id = ? AND entity_id = ? AND property = ?;
+
+newestUnpublished:
+SELECT max(stamp) FROM sync_state WHERE account_id = ? AND seq IS NULL;
+
+countUnpublished:
+SELECT count(*) FROM sync_state WHERE account_id = :accountId
+    AND (seq IS NULL OR seq > (SELECT published_seq FROM accounts WHERE id = :accountId));
+
+-- Settings of files that no longer exist are left out.
+selectSnapshot:
+SELECT s.* FROM sync_state s WHERE s.account_id = :accountId
+    AND (s.property NOT LIKE 'f.%' OR EXISTS (SELECT 1 FROM files f WHERE f.account_id = s.account_id AND f.id = s.entity_id));
+
+selectDeviceNames:
+SELECT entity_id, value FROM sync_state WHERE account_id = ? AND property = 'v.name' ORDER BY value COLLATE NOCASE, entity_id;
+
+unpublishAll:
+UPDATE sync_state SET seq = NULL WHERE account_id = ?;
+
+deletePositions:
+DELETE FROM sync_devices WHERE account_id = ?;
+
+selectPositions:
+SELECT * FROM sync_devices WHERE account_id = ?;
+
+putPosition:
+INSERT OR REPLACE INTO sync_devices(account_id, device_id, seq, has_gap, last_seen_at) VALUES ?;
+
+selectBookkeeping:
+SELECT sync_cursor, clock, assigned_seq, published_seq, entries_since_snapshot, last_synced_at FROM accounts WHERE id = ?;
+
+setClock:
+UPDATE accounts SET clock = ? WHERE id = ?;
+
+setAssigned:
+UPDATE accounts SET assigned_seq = ? WHERE id = ?;
+
+setPublished:
+UPDATE accounts SET published_seq = ? WHERE id = ?;
+
+setCursor:
+UPDATE accounts SET sync_cursor = ?, entries_since_snapshot = ?, last_synced_at = ? WHERE id = ?;

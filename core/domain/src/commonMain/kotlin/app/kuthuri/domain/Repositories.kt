@@ -16,7 +16,10 @@ interface FileIndex {
 
     suspend fun findVersion(accountId: AccountId, id: VersionId): FileVersion?
 
-    /** Finds content already stored under this original name in this folder. Files in the trash do not count. */
+    /** Every known version of a file, newest first. */
+    suspend fun versions(accountId: AccountId, fileId: FileId): List<FileVersion>
+
+    /** Finds a file in this folder whose newest version has this name and content. Files in the trash do not count. */
     suspend fun findVersion(
         accountId: AccountId,
         folderId: FolderId?,
@@ -29,14 +32,15 @@ interface FileIndex {
     suspend fun setObjectStatus(accountId: AccountId, ref: RemoteRef, status: RemoteObjectStatus)
 
     /**
-     * Adds versions and objects, and drops files [deleted] by another device. Safe to repeat with entries that are
-     * already indexed. New files go to the top-level folder.
+     * Adds versions and objects, and drops versions [deleted] by another device: the listed ones, or all if null.
+     * Safe to repeat with entries that are already indexed. A deletion this device has requested itself is called off
+     * if the file turns out to have a version the user had not seen.
      */
     suspend fun record(
         accountId: AccountId,
         versions: List<FileVersion>,
         objects: List<RemoteObject>,
-        deleted: Set<FileId>,
+        deleted: Map<FileId, Set<VersionId>?>,
         now: Instant,
     )
 

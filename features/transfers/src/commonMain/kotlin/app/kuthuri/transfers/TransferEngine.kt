@@ -4,6 +4,7 @@ import app.kuthuri.domain.Account
 import app.kuthuri.domain.AccountId
 import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
+import app.kuthuri.domain.FileEntry
 import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileVersion
@@ -19,6 +20,7 @@ import app.kuthuri.domain.TransferOutcome
 import app.kuthuri.domain.TransferState
 import app.kuthuri.domain.TransferStore
 import app.kuthuri.domain.VersionId
+import app.kuthuri.domain.heads
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
@@ -85,7 +87,7 @@ class TransferEngine(
     private val provider: StorageProvider,
     private val index: FileIndex,
     private val transfers: TransferStore,
-    private val recovery: IndexRecovery,
+    private val sync: SyncEngine,
     private val previews: PreviewStore,
     private val inspector: MediaInspector,
     private val fileSystem: FileSystem,
@@ -101,16 +103,17 @@ class TransferEngine(
 
     /** Held while staging, so clean-up cannot take a staged file that has no job yet. */
     private val stagingLock = Mutex()
-
-    /** A scan that overlapped a deletion could index the deleted file again from what it read before. */
-    private val scanLock = Mutex()
     private val active = MutableStateFlow<Active?>(null)
 
-    /** Copies [source] into staging and queues it. Works offline. */
+    /**
+     * Copies [source] into staging and queues it, as a new file in [folderId] or as a new version of [replaces].
+     * Works offline.
+     */
     suspend fun enqueueUpload(
         accountId: AccountId,
         source: UploadSource,
         folderId: FolderId? = null,
+        replaces: FileEntry? = null,
     ): JobId = stagingLock.withLock {
         val jobId = Uuid.random().toString()
         val dir = stagingDir / jobId
@@ -128,8 +131,9 @@ class TransferEngine(
             val now = clock.now()
             val version = FileVersion(
                 id = VersionId(Uuid.random().toString()),
-                fileId = FileId(Uuid.random().toString()),
-                name = source.name,
+                fileId = replaces?.id ?: FileId(Uuid.random().toString()),
+                // A new version keeps the file's name, whatever the document it came from is called.
+                name = replaces?.name ?: source.name,
                 mimeType = source.mimeType,
                 hash = copy.hash,
                 sizeBytes = copy.sizeBytes,
@@ -137,6 +141,7 @@ class TransferEngine(
                 createdAt = now,
                 deviceId = localDevice(),
                 media = media,
+                parents = replaces?.let { heads(accountId, it.id) }.orEmpty(),
             )
             transfers.add(newJob(jobId, accountId, TransferDirection.UPLOAD, version, staged.toString(), now, folderId))
             JobId(jobId)
@@ -145,6 +150,10 @@ class TransferEngine(
             throw e
         }
     }
+
+    private suspend fun heads(accountId: AccountId, fileId: FileId): List<VersionId> =
+        // The limit keeps the record short enough to store. Any others stay flagged for another round.
+        index.versions(accountId, fileId).heads().take(MAX_PARENTS).map { it.id }
 
     /** Media details are optional extras, so a file nothing can read is still stored. */
     private fun inspect(file: Path, mimeType: String, hash: ContentHash): MediaInfo? {
@@ -165,8 +174,27 @@ class TransferEngine(
             name = name,
             createdAt = now,
             deviceId = localDevice(),
+            parents = emptyList(),
         )
         transfers.add(newJob(id, accountId, TransferDirection.UPLOAD, version, localPath = "", now, folderId))
+        return JobId(id)
+    }
+
+    /**
+     * Queues making an earlier version, or one of several conflicting ones, the current version of [file]. It becomes
+     * a new version with the same content, so nothing in the history is lost.
+     */
+    suspend fun enqueueRevert(accountId: AccountId, file: FileEntry, source: FileVersion): JobId {
+        val id = Uuid.random().toString()
+        val now = clock.now()
+        val version = source.copy(
+            id = VersionId(Uuid.random().toString()),
+            name = file.name,
+            createdAt = now,
+            deviceId = localDevice(),
+            parents = heads(accountId, file.id),
+        )
+        transfers.add(newJob(id, accountId, TransferDirection.UPLOAD, version, localPath = "", now))
         return JobId(id)
     }
 
@@ -187,9 +215,6 @@ class TransferEngine(
         if (running != null) running.coroutine.cancel() else transfers.find(id)?.let { discardLocalFiles(it) }
     }
 
-    /** Reads the whole remote store again, picking up other devices' changes and noticing lost content. */
-    suspend fun rescan(account: Account): RecoveryReport = scanLock.withLock { recovery.run(account) }
-
     suspend fun retry(id: JobId) = transfers.retry(id)
 
     /** Deletes a restored copy once it has been exported. */
@@ -209,21 +234,12 @@ class TransferEngine(
      * Deletes the remote side of files the user removed for good. Holding [drainLock] keeps uploads from starting to
      * reuse an object while it is being deleted.
      */
-    private suspend fun purge(account: Account): DrainResult = scanLock.withLock {
-        val files = index.filesToPurge(account.id)
-        if (files.isEmpty()) return DrainResult.Finished
-        try {
-            // Another device may have begun sharing this content, and deleting it would destroy that file too.
-            recovery.run(account)
-            for (fileId in files) {
-                // The tombstone goes first: if this is cut short, the file must stay deleted everywhere.
-                provider.publish(account.containerRef, Tombstone(fileId, clock.now(), localDevice()))
-                for (remote in index.objectsOnlyUsedBy(account.id, fileId)) {
-                    provider.delete(remote.ref)
-                    index.forgetObject(account.id, remote.ref)
-                    withContext(io) { deleteQuietly(previews.pathFor(remote.hash)) }
-                }
-                index.forgetFile(account.id, fileId)
+    private suspend fun purge(account: Account): DrainResult {
+        if (index.filesToPurge(account.id).isEmpty()) return DrainResult.Finished
+        return try {
+            // Another device may have begun sharing this content, or changed a file, which calls off its deletion.
+            sync.withFreshIndex(account) {
+                index.filesToPurge(account.id).forEach { purge(account, it) }
             }
             DrainResult.Finished
         } catch (_: StorageException.Unauthorized) {
@@ -233,6 +249,20 @@ class TransferEngine(
         } catch (_: StorageException) {
             DrainResult.RetryLater(PURGE_RETRY)
         }
+    }
+
+    private suspend fun purge(account: Account, fileId: FileId) {
+        // Tombstones go first: if this is cut short, the file must stay deleted everywhere.
+        for (versions in index.versions(account.id, fileId).chunked(Tombstone.MAX_VERSIONS)) {
+            val ids = versions.map { it.id }.toSet()
+            provider.publish(account.containerRef, Tombstone(fileId, ids, clock.now(), localDevice()))
+        }
+        for (remote in index.objectsOnlyUsedBy(account.id, fileId)) {
+            provider.delete(remote.ref)
+            index.forgetObject(account.id, remote.ref)
+            withContext(io) { deleteQuietly(previews.pathFor(remote.hash)) }
+        }
+        index.forgetFile(account.id, fileId)
     }
 
     private suspend fun runQueue(account: Account): DrainResult {
@@ -290,16 +320,24 @@ class TransferEngine(
 
     private suspend fun upload(account: Account, job: TransferJob) {
         val isCopy = job.localPath.isEmpty()
+        val isRevision = job.version.parents.isNotEmpty()
         // Re-sending a known file under its existing identity repairs it if its content went missing.
         val existing =
-            if (isCopy) null else index.findVersion(account.id, job.folderId, job.version.name, job.version.hash)
-        val version = existing ?: job.version
+            if (isCopy || isRevision) null else index.findVersion(account.id, job.folderId, job.version.name, job.version.hash)
+        val version = existing ?: if (isRevision) rebase(account, job.version) else job.version
 
         val previousAttempt = job.startedAt?.let { findPublished(account, version.id, since = it) }
         if (previousAttempt != null) {
             val remote = previousAttempt.toRemoteObject()
             val outcome = if (remote != null) TransferOutcome.UPLOADED else TransferOutcome.REFERENCED
-            finish(job, outcome, version, remote)
+            // What was published, which an earlier attempt may have based on other versions than this one would.
+            finish(job, outcome, (previousAttempt.manifest as ObjectManifest).version, remote)
+            return
+        }
+
+        val current = if (isRevision) index.versions(account.id, version.fileId).heads().singleOrNull() else null
+        if (current?.hash == version.hash) {
+            finish(job, TransferOutcome.ALREADY_STORED, null, null)
             return
         }
 
@@ -326,6 +364,21 @@ class TransferEngine(
             onProgress = progressRecorder(job.id),
         )
         finish(job, TransferOutcome.UPLOADED, version, RemoteObject(ref, version.hash, version.sizeBytes))
+    }
+
+    /**
+     * Versions queued on this device follow one another, though the first was not stored yet when the next was
+     * queued. Versions from other devices that arrived in the meantime are not among the parents: this one was made
+     * without knowing them, and the user has to choose.
+     */
+    private suspend fun rebase(account: Account, version: FileVersion): FileVersion {
+        val known = index.versions(account.id, version.fileId)
+        val heads = known.heads()
+        val parents = heads.filter { it.id in version.parents || it.deviceId == version.deviceId }
+            .take(MAX_PARENTS).map { it.id }.ifEmpty { version.parents }
+        // Clocks differ, and the newest version is the current one.
+        val latestParent = known.filter { it.id in parents }.maxOfOrNull { it.createdAt } ?: version.createdAt
+        return version.copy(parents = parents, createdAt = maxOf(version.createdAt, latestParent + 1.milliseconds))
     }
 
     /**
@@ -452,6 +505,7 @@ class TransferEngine(
     private companion object {
         const val MAX_ATTEMPTS = 5
         const val MAX_NAME_BYTES = 200
+        const val MAX_PARENTS = 4
         val FIRST_BACKOFF = 2.seconds
         val MAX_INLINE_WAIT = 1.minutes
         val CLOCK_SKEW = 1.days

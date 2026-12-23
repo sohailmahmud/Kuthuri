@@ -33,7 +33,8 @@ class SqlIndexStore(
     private val dispatcher: CoroutineDispatcher,
 ) : FileIndex, TransferStore {
     private val index = db.indexQueries
-    private val writer = FileWriter(db)
+    private val state = SyncedState(db)
+    private val writer = FileWriter(db, state)
     private val jobs = db.transfersQueries
 
     private suspend fun <T> write(block: () -> T): T =
@@ -43,14 +44,7 @@ class SqlIndexStore(
 
     // FileIndex
 
-    override suspend fun localDevice(name: String, now: Instant): DeviceId = write {
-        val existing = index.selectLocalDevice().executeAsOneOrNull()
-        DeviceId(
-            existing ?: Uuid.random().toString().also {
-                index.insertDevice(it, name, 1, now.toEpochMilliseconds())
-            },
-        )
-    }
+    override suspend fun localDevice(name: String, now: Instant): DeviceId = write { state.localDevice(name, now) }
 
     override suspend fun findAccount(provider: String, accountKey: String): Account? =
         read { account(provider, accountKey) }
@@ -65,8 +59,11 @@ class SqlIndexStore(
         if (existing == null) {
             val id = Uuid.random().toString()
             index.insertAccount(id, provider, accountKey, containerRef, now.toEpochMilliseconds())
-        } else {
+        } else if (existing.containerRef != containerRef) {
             index.updateContainer(containerRef, existing.id.value)
+            // The journal stayed in the old container, so all of it has to be published again.
+            db.syncQueries.unpublishAll(existing.id.value)
+            db.syncQueries.deletePositions(existing.id.value)
         }
         checkNotNull(account(provider, accountKey))
     }
@@ -92,6 +89,9 @@ class SqlIndexStore(
         index.selectVersionByContent(accountId.value, hash.hex, name, folderId?.value).executeAsOneOrNull()?.toDomain()
     }
 
+    override suspend fun versions(accountId: AccountId, fileId: FileId): List<FileVersion> =
+        read { writer.versions(accountId, fileId) }
+
     override suspend fun findAvailableObjects(
         accountId: AccountId,
         hash: ContentHash,
@@ -107,12 +107,12 @@ class SqlIndexStore(
         accountId: AccountId,
         versions: List<FileVersion>,
         objects: List<RemoteObject>,
-        deleted: Set<FileId>,
+        deleted: Map<FileId, Set<VersionId>?>,
         now: Instant,
     ) {
         write {
-            versions.forEach { writer.insert(accountId, it, folderId = null) }
-            deleted.forEach { index.deleteFileUnlessPurging(accountId.value, it.value) }
+            versions.forEach { writer.insert(accountId, it) }
+            deleted.forEach { (file, versions) -> writer.deleteVersions(accountId, file, versions) }
             objects.forEach { insert(accountId, it, now) }
         }
     }
@@ -142,10 +142,7 @@ class SqlIndexStore(
     }
 
     override suspend fun forgetFile(accountId: AccountId, fileId: FileId) {
-        write {
-            index.deleteFile(accountId.value, fileId.value)
-            db.libraryQueries.deleteUnusedTags(accountId.value)
-        }
+        write { writer.forget(accountId, fileId) }
     }
 
     private fun insert(accountId: AccountId, o: RemoteObject, now: Instant) {
@@ -208,7 +205,7 @@ class SqlIndexStore(
         write {
             val job = jobs.selectJob(id.value).executeAsOne().toDomain()
             val accountId = job.accountId
-            version?.let { writer.insert(accountId, it, job.folderId) }
+            version?.let { writer.insertLocal(accountId, it, job.folderId, now) }
             remoteObject?.let { insert(accountId, it, now) }
             jobs.completeJob(outcome.name, id.value)
         }
@@ -229,7 +226,7 @@ private fun Transfer_jobs.toDomain() = TransferJob(
     state = TransferState.valueOf(state),
     version = fileVersion(
         version_id, file_id, name, mime_type, sha256, size_bytes, modified_at, version_created_at, device_id,
-        taken_at, width, height, duration_ms,
+        taken_at, width, height, duration_ms, parents,
     ),
     localPath = local_path,
     bytesDone = bytes_done,
@@ -267,4 +264,5 @@ private fun TransferJob.toRow() = Transfer_jobs(
     width = version.media?.width?.toLong(),
     height = version.media?.height?.toLong(),
     duration_ms = version.media?.duration?.inWholeMilliseconds,
+    parents = version.parents.joinToString(",") { it.value },
 )

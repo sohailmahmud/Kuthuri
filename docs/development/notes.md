@@ -21,12 +21,23 @@
   [the storage format](../telegram/storage-format.md#deleting-for-good).
 - **Database upgrades are checked.** `verifySqlDelightMigration` upgrades each recorded schema and compares. After
   changing the schema, add a migration, then record the new version once it ships.
+- **Settings are synchronised as values, not as commands.** Each has a timestamp and the newest wins, so entries can
+  arrive in any order. Folders, tags and the file list are computed from them in one place, `SyncedState`, and nothing
+  else may write those columns. `ConvergenceTest` checks with random offline edits that devices end up the same.
+- **File content is never merged or overwritten.** Versions name the ones they were made from. Two made from the same
+  one, or one made from a deleted one, are flagged until the user chooses, which adds a version and removes none.
+- **Two devices may give files or folders in one place the same name.** Both keep it. Renaming one automatically would
+  need every device to pick the same one, and would surprise the user of the other.
+- **Snapshots leave out the file index**, which the blueprint lists. Each file's own message already carries it, so a
+  copy could only disagree.
 
 ## Open before release
 
-- **Folders, tags, favorites, renames and trash exist only on the device.** They are not yet published to the channel,
-  so reinstalling loses them, although the files survive. Phase 5 adds the event journal that carries them.
-
+- **Journal encryption.** The blueprint asks for an encrypted journal. A second device could only read one with a key
+  the user carries over, which is the recovery key of the security phase. Until then folder and tag names are as
+  readable to Telegram as file names already were.
+- **Old snapshots stay in the channel.** They are small, but nothing removes them.
+- **Version retention.** Every version is kept until the file is deleted for good.
 - **TDLib binary.** It comes from the third-party `tdlibx` package on JitPack. That code handles the user's whole
   Telegram session, so release builds should use a binary built from Telegram's source.
 - **Local index encryption.** The index is protected only by the app sandbox. The blueprint asks for encrypted

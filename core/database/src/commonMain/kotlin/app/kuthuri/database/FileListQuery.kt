@@ -50,6 +50,7 @@ internal class FileListQuery(
             arguments += it.name
         }
         if (query.favoritesOnly) conditions += "f.favorite = 1"
+        if (query.conflictsOnly) conditions += "f.conflict = 1"
         query.tagId?.let {
             conditions += "f.id IN (SELECT file_id FROM file_tags WHERE account_id = ? AND tag_id = ?)"
             arguments += accountId.value
@@ -65,14 +66,15 @@ internal class FileListQuery(
         // Joins happen after the limit, so their cost does not grow with the library.
         sql = """
             SELECT f.id, f.name, f.folder_id, f.favorite, v.id, v.name, v.mime_type, v.sha256, v.size_bytes,
-                v.modified_at, v.created_at, v.device_id, v.taken_at, v.width, v.height, v.duration_ms,
+                v.modified_at, v.created_at, v.device_id, v.taken_at, v.width, v.height, v.duration_ms, v.parents, f.conflict,
                 EXISTS (
                     SELECT 1 FROM remote_objects o
                     WHERE o.account_id = f.account_id AND o.sha256 = v.sha256 AND o.size_bytes = v.size_bytes
                         AND o.status = 'AVAILABLE'
                 )
             FROM (
-                SELECT f.account_id, f.id, f.name, f.folder_id, f.favorite, f.current_version_id, f.added_at, f.size_bytes
+                SELECT f.account_id, f.id, f.name, f.folder_id, f.favorite, f.current_version_id, f.added_at,
+                    f.size_bytes, f.conflict
                 FROM files f WHERE ${conditions.joinToString(" AND ")}
                 ORDER BY f.$column $direction, f.id LIMIT ?
             ) f
@@ -104,9 +106,10 @@ internal class FileListQuery(
                 version = fileVersion(
                     c.getString(4)!!, id, c.getString(5)!!, c.getString(6)!!, c.getString(7)!!, c.getLong(8)!!,
                     c.getLong(9), c.getLong(10)!!, c.getString(11)!!, c.getLong(12), c.getLong(13), c.getLong(14),
-                    c.getLong(15),
+                    c.getLong(15), c.getString(16)!!,
                 ),
-                isAvailable = c.getLong(16) == 1L,
+                isAvailable = c.getLong(18) == 1L,
+                hasConflict = c.getLong(17) == 1L,
             )
         }
     }

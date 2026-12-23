@@ -26,6 +26,8 @@ import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.JobId
 import app.kuthuri.domain.LibraryException
 import app.kuthuri.domain.Selection
+import app.kuthuri.domain.SyncJournal
+import app.kuthuri.domain.SyncOverview
 import app.kuthuri.domain.Tag
 import app.kuthuri.domain.TagId
 import app.kuthuri.domain.TransferJob
@@ -35,6 +37,7 @@ import app.kuthuri.storage.StorageException
 import app.kuthuri.transfers.PreviewStore
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
+import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
 import app.kuthuri.transfers.UploadSource
 import java.io.File
@@ -76,6 +79,7 @@ data class ExplorerState(
     val search: String? = null,
     val category: FileCategory? = null,
     val tagId: TagId? = null,
+    val conflictsOnly: Boolean = false,
     val sort: FileSort = FileSort.NAME,
     val grid: Boolean = false,
     val selection: Selection = Selection(),
@@ -84,7 +88,7 @@ data class ExplorerState(
     val limit: Int = PAGE,
 ) {
     /** While searching or filtering, results come from every folder and folders themselves are hidden. */
-    val isFiltered get() = !search.isNullOrBlank() || category != null || tagId != null
+    val isFiltered get() = !search.isNullOrBlank() || category != null || tagId != null || conflictsOnly
 
     fun toQuery() = FileQuery(
         scope = when {
@@ -96,6 +100,7 @@ data class ExplorerState(
         category = category,
         favoritesOnly = tab == Tab.FAVORITES,
         tagId = tagId,
+        conflictsOnly = conflictsOnly,
         sort = sort,
         descending = sort != FileSort.NAME,
         limit = limit,
@@ -117,6 +122,8 @@ class ExplorerViewModel(
     private val transfers: TransferStore,
     private val engine: TransferEngine,
     private val previews: PreviewStore,
+    private val sync: SyncEngine,
+    private val journal: SyncJournal,
 ) : ViewModel() {
     private val preferences = app.getSharedPreferences("explorer", Context.MODE_PRIVATE)
     private val account: Account? get() = (coordinator.status.value as? StorageStatus.Ready)?.account
@@ -159,6 +166,7 @@ class ExplorerViewModel(
     }
 
     val tags: StateFlow<List<Tag>?> = forAccount { library.observeTags(it.id) }
+    val overview: StateFlow<SyncOverview?> = forAccount { journal.observeOverview(it.id) }
     val jobs: StateFlow<List<TransferJob>?> = forAccount { transfers.observeJobs(it.id) }
 
     private fun <T> forAccount(source: (Account) -> Flow<T>): StateFlow<T?> =
@@ -170,7 +178,8 @@ class ExplorerViewModel(
 
     fun open(tab: Tab) = state.update {
         it.copy(
-            tab = tab, search = null, category = null, tagId = null, selection = Selection(), limit = ExplorerState.PAGE,
+            tab = tab, search = null, category = null, tagId = null, conflictsOnly = false,
+            selection = Selection(), limit = ExplorerState.PAGE,
             // Tapping the current tab returns to its top.
             folderId = if (tab == it.tab) null else it.folderId,
             carried = it.carried?.takeIf { _ -> tab == Tab.FILES },
@@ -186,6 +195,14 @@ class ExplorerViewModel(
     fun setCategory(category: FileCategory?) = state.update { it.copy(category = category, limit = ExplorerState.PAGE) }
 
     fun setTag(id: TagId?) = state.update { it.copy(tagId = id, limit = ExplorerState.PAGE) }
+
+    fun setConflictsOnly(only: Boolean) =
+        state.update { it.copy(conflictsOnly = only, limit = ExplorerState.PAGE) }
+
+    fun showConflicts() {
+        open(Tab.FILES)
+        setConflictsOnly(true)
+    }
 
     fun setSort(sort: FileSort) {
         state.update { it.copy(sort = sort, limit = ExplorerState.PAGE) }
@@ -239,7 +256,7 @@ class ExplorerViewModel(
     fun pickUp(items: Selection, isCopy: Boolean) = state.update {
         it.copy(
             tab = Tab.FILES, carried = Carried(items, isCopy), selection = Selection(), detailsOf = null, search = null,
-            category = null, tagId = null,
+            category = null, tagId = null, conflictsOnly = false,
         )
     }
 
@@ -282,14 +299,18 @@ class ExplorerViewModel(
     // Transfers.
 
     fun add(uris: List<Uri>) {
-        val account = account ?: return
         // Where the user was when they chose the files, even if they move on while these are being read.
         val folder = state.value.folderId.takeIf { state.value.tab == Tab.FILES }
+        store(uris) { account, source -> engine.enqueueUpload(account.id, source, folder) }
+    }
+
+    private fun store(uris: List<Uri>, enqueue: suspend (Account, UploadSource) -> Unit) {
+        val account = account ?: return
         viewModelScope.launch {
             for (uri in uris) {
                 val source = describe(uri)
                 try {
-                    engine.enqueueUpload(account.id, source, folder)
+                    enqueue(account, source)
                     TransferWorker.enqueue(app)
                 } catch (e: StorageException) {
                     messageQueue.send(app.getString(R.string.add_failed, source.name, e.message))
@@ -324,8 +345,20 @@ class ExplorerViewModel(
         )
     }
 
-    fun download(file: FileEntry) = act {
-        engine.enqueueRestore(it.id, file.version.id)
+    /** Stores a chosen document as the newest version of [file]. */
+    fun addVersion(file: FileEntry, uri: Uri) = store(listOf(uri)) { account, source ->
+        engine.enqueueUpload(account.id, source, replaces = file)
+    }
+
+    /** Makes an earlier or conflicting version the current one. The others stay in the history. */
+    fun useVersion(file: FileEntry, version: FileVersion) = act {
+        engine.enqueueRevert(it.id, file, version)
+        TransferWorker.enqueue(app)
+        messageQueue.send(app.getString(R.string.version_chosen))
+    }
+
+    fun download(version: FileVersion) = act {
+        engine.enqueueRestore(it.id, version.id)
         TransferWorker.enqueue(app)
         showDetails(null)
         messageQueue.send(app.getString(R.string.download_started))
@@ -373,8 +406,13 @@ class ExplorerViewModel(
     }
 
     fun checkStorage() = act {
-        val report = engine.rescan(it)
+        val report = sync.sync(it, complete = true)
         messageQueue.send(app.getString(R.string.check_result, report.entries, report.newlyMissing))
+    }
+
+    fun syncNow() = act {
+        sync.sync(it)
+        messageQueue.send(app.getString(R.string.synced))
     }
 
     fun signOut() {

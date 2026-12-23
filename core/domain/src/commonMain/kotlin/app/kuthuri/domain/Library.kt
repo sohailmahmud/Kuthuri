@@ -38,9 +38,26 @@ data class FileEntry(
     val version: FileVersion,
     /** False when no usable copy of the content is known to exist remotely. */
     val isAvailable: Boolean,
+    /** See [isConflicted]. */
+    val hasConflict: Boolean = false,
 )
 
-data class FileDetails(val entry: FileEntry, val path: List<Folder>, val tags: List<Tag>)
+data class StoredVersion(
+    val version: FileVersion,
+    val isAvailable: Boolean,
+    /** Null if that device has not introduced itself. */
+    val deviceName: String?,
+    /** One of several versions that the user has to choose between. */
+    val isCandidate: Boolean,
+)
+
+data class FileDetails(
+    val entry: FileEntry,
+    val path: List<Folder>,
+    val tags: List<Tag>,
+    /** Newest first. */
+    val versions: List<StoredVersion>,
+)
 
 sealed interface FileScope {
     /** Directly inside one folder; null is the top level. */
@@ -63,6 +80,7 @@ data class FileQuery(
     val text: String = "",
     val category: FileCategory? = null,
     val favoritesOnly: Boolean = false,
+    val conflictsOnly: Boolean = false,
     val tagId: TagId? = null,
     val sort: FileSort = FileSort.NAME,
     val descending: Boolean = false,

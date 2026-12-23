@@ -142,7 +142,7 @@ private fun Item(
             }
             Text(
                 name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodySmall,
-                color = if (file?.isAvailable == false) MaterialTheme.colorScheme.error else Color.Unspecified,
+                color = if (file != null && (!file.isAvailable || file.hasConflict)) MaterialTheme.colorScheme.error else Color.Unspecified,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -152,7 +152,9 @@ private fun Item(
             leadingContent = { Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))) { picture() } },
             supportingContent = file?.let {
                 {
-                    if (it.isAvailable) {
+                    if (it.hasConflict) {
+                        Text(stringResource(R.string.choose_version), color = MaterialTheme.colorScheme.error)
+                    } else if (it.isAvailable) {
                         Text(formatSize(it.version.sizeBytes))
                     } else {
                         Text(stringResource(R.string.unavailable), color = MaterialTheme.colorScheme.error)

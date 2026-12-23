@@ -6,7 +6,9 @@ import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileVersion
+import app.kuthuri.domain.RemoteRef
 import app.kuthuri.domain.VersionId
+import app.kuthuri.storage.JournalRecord
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.StorageException
@@ -30,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.ByteString.Companion.encodeUtf8
 import okio.Path
 import okio.Path.Companion.toOkioPath
 import org.drinkless.tdlib.TdApi
@@ -74,6 +77,22 @@ class TelegramTest {
         provider.upload(telegram.channels.first().chatId.toString(), content.toOkioPath(), manifest, preview) {}
 
     private suspend fun connect() = provider.connect { null }
+
+    @Test
+    fun reportsMessagesFromOtherDevicesOnly() = runTest {
+        signIn()
+        val container = connect()
+        var changes = 0
+        val watching = launch { provider.changes(container.ref).collect { changes++ } }
+        runCurrent()
+        val message = telegram.message(900, TdApi.MessageChatDeleteMember())
+        telegram.push(TdApi.UpdateNewMessage(message))
+        telegram.push(TdApi.UpdateNewMessage(telegram.message(901, message.content).apply { chatId = 5 }))
+        telegram.push(TdApi.UpdateNewMessage(telegram.message(902, message.content).apply { sendingState = TdApi.MessageSendingStatePending() }))
+        runCurrent()
+        assertEquals(1, changes)
+        watching.cancel()
+    }
 
     @Test
     fun signsInAndExplainsAWrongCode() = runTest {
@@ -157,12 +176,22 @@ class TelegramTest {
         telegram.messages += telegram.message(900, TdApi.MessageText(foreign, null, null))
         val third = manifest()
         upload(third, preview = File(directory, "small.jpg").apply { writeText("small") }.toOkioPath())
-        val tombstone = Tombstone(first.version.fileId, Instant.fromEpochMilliseconds(9), first.version.deviceId)
+        val tombstone = Tombstone(first.version.fileId, setOf(first.version.id), Instant.fromEpochMilliseconds(9), first.version.deviceId)
         provider.publish(container.ref, tombstone)
+
+        val device = first.version.deviceId
+        val inline = JournalRecord(device, 1, JournalRecord.Body.Inline("small".encodeUtf8()))
+        val inlineRef = provider.publish(container.ref, inline)
+        val attached = JournalRecord(device, 2, JournalRecord.Body.Attached(ContentHash("0".repeat(64)), content.length()))
+        provider.upload(container.ref, content.toOkioPath(), attached, null) {}
+
+        // Only what came after a given message, or everything if the message was in another channel.
+        assertEquals(listOf(attached), provider.enumerate(container.ref, after = inlineRef).toList().map { it.manifest })
+        assertEquals(6, provider.enumerate(container.ref, after = RemoteRef("7/${Long.MAX_VALUE}")).toList().size)
 
         // The fake serves two messages per page, so this also covers paging.
         val entries = provider.enumerate(container.ref).toList()
-        assertEquals(setOf(tombstone, third, reference, first), entries.map { it.manifest }.toSet())
+        assertEquals(setOf(attached, inline, tombstone, third, reference, first), entries.map { it.manifest }.toSet())
         assertEquals(content.path, provider.download(ref) {}.toString())
         assertNull(provider.preview(ref))
         val withPreview = entries.first { it.manifest == third }.ref

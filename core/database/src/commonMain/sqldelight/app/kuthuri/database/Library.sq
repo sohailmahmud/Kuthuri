@@ -38,35 +38,11 @@ ORDER BY name COLLATE NOCASE, id;
 selectTrashedFolders:
 SELECT * FROM folders WHERE account_id = ? AND trash_root = id ORDER BY name COLLATE NOCASE, id;
 
-selectChildFolderIds:
-SELECT id FROM folders WHERE account_id = :accountId AND parent_id IS :parentId AND trash_root IS NULL;
-
 folderNameTaken:
 SELECT EXISTS (
     SELECT 1 FROM folders WHERE account_id = :accountId AND parent_id IS :parentId AND name = :name COLLATE NOCASE
         AND trash_root IS NULL AND id != :exceptId
 );
-
-insertFolder:
-INSERT INTO folders(id, account_id, parent_id, name, created_at) VALUES (?, ?, ?, ?, ?);
-
-renameFolder:
-UPDATE folders SET name = ? WHERE account_id = ? AND id = ?;
-
-moveFolder:
-UPDATE folders SET parent_id = ? WHERE account_id = ? AND id = ?;
-
-trashFolder:
-UPDATE folders SET trash_root = ? WHERE account_id = ? AND id = ? AND trash_root IS NULL;
-
-restoreFolders:
-UPDATE folders SET trash_root = NULL WHERE account_id = ? AND trash_root = ?;
-
-deleteTrashedFolders:
-DELETE FROM folders WHERE account_id = ? AND trash_root = ?;
-
-deleteAllTrashedFolders:
-DELETE FROM folders WHERE account_id = ? AND trash_root IS NOT NULL;
 
 selectFile:
 SELECT * FROM files WHERE account_id = ? AND id = ?;
@@ -80,33 +56,6 @@ SELECT EXISTS (
 countNumberedNames:
 SELECT count(*) FROM files WHERE account_id = :accountId AND folder_id IS :folderId AND trash_root IS NULL
     AND name >= :from COLLATE NOCASE AND name < :until COLLATE NOCASE;
-
-renameFile:
-UPDATE files SET name = ?, search_text = ? WHERE account_id = ? AND id = ?;
-
-setSearchText:
-UPDATE files SET search_text = ? WHERE account_id = ? AND id = ?;
-
-moveFile:
-UPDATE files SET folder_id = ? WHERE account_id = ? AND id = ?;
-
-setFavorite:
-UPDATE files SET favorite = ? WHERE account_id = ? AND id = ?;
-
-trashFile:
-UPDATE files SET trash_root = ? WHERE account_id = ? AND id = ? AND trash_root IS NULL;
-
-trashFilesInFolder:
-UPDATE files SET trash_root = :root WHERE account_id = :accountId AND folder_id = :folderId AND trash_root IS NULL;
-
-restoreFiles:
-UPDATE files SET trash_root = NULL WHERE account_id = ? AND trash_root = ? AND purging = 0;
-
-purgeFiles:
-UPDATE files SET purging = 1 WHERE account_id = ? AND trash_root = ?;
-
-purgeAllTrashedFiles:
-UPDATE files SET purging = 1 WHERE account_id = ? AND trash_root IS NOT NULL;
 
 selectTags:
 SELECT * FROM tags WHERE account_id = ? ORDER BY name COLLATE NOCASE, id;
@@ -126,3 +75,31 @@ DELETE FROM file_tags WHERE account_id = ? AND file_id = ? AND tag_id = ?;
 
 deleteUnusedTags:
 DELETE FROM tags WHERE account_id = :accountId AND id NOT IN (SELECT tag_id FROM file_tags WHERE account_id = :accountId);
+
+selectAllFolders:
+SELECT * FROM folders WHERE account_id = ?;
+
+insertFolder:
+INSERT INTO folders(id, account_id, parent_id, name, created_at, trash_root) VALUES (?, ?, ?, ?, ?, ?);
+
+updateFolder:
+UPDATE folders SET parent_id = ?, name = ?, trash_root = ? WHERE account_id = ? AND id = ?;
+
+deleteFolder:
+DELETE FROM folders WHERE account_id = ? AND id = ?;
+
+selectTrashedFolderIds:
+SELECT id FROM folders WHERE account_id = ? AND trash_root = ?;
+
+selectTrashedFileIds:
+SELECT id FROM files WHERE account_id = ? AND trash_root = ? AND purging = 0;
+
+selectTrashRoots:
+SELECT trash_root FROM files WHERE account_id = :accountId AND trash_root IS NOT NULL AND purging = 0
+UNION SELECT trash_root FROM folders WHERE account_id = :accountId AND trash_root IS NOT NULL;
+
+organiseFile:
+UPDATE files SET folder_id = ?, name = ?, favorite = ?, trash_root = ?, search_text = ? WHERE account_id = ? AND id = ?;
+
+setPurging:
+UPDATE files SET purging = ? WHERE account_id = ? AND id = ?;

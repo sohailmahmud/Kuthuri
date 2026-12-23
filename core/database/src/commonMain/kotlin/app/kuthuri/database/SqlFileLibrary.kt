@@ -16,8 +16,11 @@ import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.LibraryException
 import app.kuthuri.domain.LibraryException.Reason
 import app.kuthuri.domain.Selection
+import app.kuthuri.domain.StoredVersion
 import app.kuthuri.domain.Tag
 import app.kuthuri.domain.TagId
+import app.kuthuri.domain.heads
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,9 +32,11 @@ class SqlFileLibrary(
     private val db: KuthuriDatabase,
     private val driver: SqlDriver,
     private val dispatcher: CoroutineDispatcher,
+    private val clock: Clock = Clock.System,
 ) : FileLibrary {
     private val library = db.libraryQueries
-    private val writer = FileWriter(db)
+    private val state = SyncedState(db)
+    private val writer = FileWriter(db, state)
 
     private suspend fun <T> write(block: () -> T): T =
         withContext(dispatcher) { db.transactionWithResult { block() } }
@@ -70,10 +75,27 @@ class SqlFileLibrary(
             withContext(dispatcher) {
                 query.executeAsOneOrNull()?.let { entry ->
                     val tags = library.selectTagsOfFile(accountId.value, fileId.value).executeAsList()
-                    FileDetails(entry, path(accountId, entry.folderId), tags.map { it.toDomain() })
+                    FileDetails(
+                        entry, path(accountId, entry.folderId), tags.map { it.toDomain() }, storedVersions(accountId, entry),
+                    )
                 }
             }
         }
+
+    private fun storedVersions(accountId: AccountId, file: FileEntry): List<StoredVersion> {
+        val versions = writer.versions(accountId, file.id)
+        val candidates = if (file.hasConflict) versions.heads().map { it.id }.toSet() else emptySet()
+        val devices = db.syncQueries.selectDeviceNames(accountId.value).executeAsList().associate { it.entity_id to it.value_ }
+        return versions.map {
+            StoredVersion(
+                version = it,
+                isAvailable = db.indexQueries.selectAvailableObjects(accountId.value, it.hash.hex, it.sizeBytes)
+                    .executeAsList().isNotEmpty(),
+                deviceName = devices[it.deviceId.value],
+                isCandidate = it.id in candidates,
+            )
+        }
+    }
 
     override fun observeTags(accountId: AccountId): Flow<List<Tag>> =
         library.selectTags(accountId.value).asFlow().mapToList(dispatcher).map { rows -> rows.map { it.toDomain() } }
@@ -88,16 +110,17 @@ class SqlFileLibrary(
         requireTarget(accountId, parentId)
         val id = FolderId(Uuid.random().toString())
         requireFreeFolderName(accountId, parentId, clean, id)
-        library.insertFolder(id.value, accountId.value, parentId?.value, clean, now.toEpochMilliseconds())
+        state.set(accountId, id.value, Property.FOLDER_NAME, clean, now)
+        state.set(accountId, id.value, Property.FOLDER_PARENT, parentId?.value.orEmpty(), now)
+        state.project(accountId, emptySet(), foldersChanged = true)
         id
     }
 
     override suspend fun renameFolder(accountId: AccountId, id: FolderId, name: String) = write {
         val clean = validName(name)
-        val folder = liveFolder(accountId, id)
-        requireFreeFolderName(accountId, folder.parentId, clean, id)
-        library.renameFolder(clean, accountId.value, id.value)
-        Unit
+        requireFreeFolderName(accountId, liveFolder(accountId, id).parentId, clean, id)
+        state.set(accountId, id.value, Property.FOLDER_NAME, clean, clock.now())
+        state.project(accountId, emptySet(), foldersChanged = true)
     }
 
     override suspend fun renameFile(accountId: AccountId, id: FileId, name: String) = write {
@@ -106,12 +129,12 @@ class SqlFileLibrary(
         if (library.fileNameTaken(accountId.value, file.folder_id, clean, id.value).executeAsOne()) {
             throw LibraryException(Reason.NAME_TAKEN)
         }
-        setName(accountId, id, clean)
+        change(accountId, id, Property.FILE_NAME, clean)
     }
 
-    private fun setName(accountId: AccountId, id: FileId, name: String) {
-        library.renameFile(name, "", accountId.value, id.value)
-        writer.refreshSearchText(accountId, id)
+    private fun change(accountId: AccountId, id: FileId, property: String, value: String) {
+        state.set(accountId, id.value, property, value, clock.now())
+        state.projectFile(accountId, id)
     }
 
     override suspend fun move(accountId: AccountId, items: Selection, target: FolderId?) = write {
@@ -120,86 +143,95 @@ class SqlFileLibrary(
         for (id in items.folders) {
             if (id in ancestors) throw LibraryException(Reason.FOLDER_INTO_ITSELF)
             requireFreeFolderName(accountId, target, liveFolder(accountId, id).name, id)
-            library.moveFolder(target?.value, accountId.value, id.value)
+            state.set(accountId, id.value, Property.FOLDER_PARENT, target?.value.orEmpty(), clock.now())
+            state.project(accountId, emptySet(), foldersChanged = true)
         }
-        for (id in items.files) {
-            val name = writer.availableName(accountId, target, liveFile(accountId, id).name, id)
-            library.moveFile(target?.value, accountId.value, id.value)
-            setName(accountId, id, name)
-        }
+        for (id in items.files) place(accountId, liveFile(accountId, id), target)
+    }
+
+    /** Puts a file in a folder, numbering it if its name is taken there. */
+    private fun place(accountId: AccountId, file: Files, target: FolderId?) {
+        val id = FileId(file.id)
+        val name = writer.availableName(accountId, target, file.name, id)
+        if (name != file.name) state.set(accountId, file.id, Property.FILE_NAME, name, clock.now())
+        change(accountId, id, Property.FILE_FOLDER, target?.value.orEmpty())
     }
 
     override suspend fun setFavorite(accountId: AccountId, files: Set<FileId>, favorite: Boolean) = write {
-        files.forEach { library.setFavorite(if (favorite) 1 else 0, accountId.value, it.value) }
+        files.forEach { change(accountId, it, Property.FILE_FAVORITE, if (favorite) Property.YES else "") }
     }
 
     override suspend fun addTag(accountId: AccountId, files: Set<FileId>, name: String) = write {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > MAX_TAG_LENGTH) throw LibraryException(Reason.INVALID_NAME)
-        val existing = library.selectTags(accountId.value).executeAsList().find { it.name.equals(clean, ignoreCase = true) }
-        val tagId = existing?.id ?: Uuid.random().toString().also { library.insertTag(it, accountId.value, clean) }
         for (id in files) {
             liveFile(accountId, id)
-            library.tagFile(accountId.value, id.value, tagId)
-            writer.refreshSearchText(accountId, id)
-        }
-    }
-
-    override suspend fun removeTag(accountId: AccountId, fileId: FileId, tagId: TagId) = write {
-        library.untagFile(accountId.value, fileId.value, tagId.value)
-        writer.refreshSearchText(accountId, fileId)
-        library.deleteUnusedTags(accountId.value)
-        Unit
-    }
-
-    override suspend fun trash(accountId: AccountId, items: Selection) = write {
-        // Items already in the trash keep their own entry there.
-        items.files.forEach { library.trashFile(it.value, accountId.value, it.value) }
-        for (root in items.folders) {
-            val pending = ArrayDeque(listOf(root.value))
-            while (pending.isNotEmpty()) {
-                val id = pending.removeFirst()
-                pending += library.selectChildFolderIds(accountId.value, id).executeAsList()
-                library.trashFilesInFolder(root.value, accountId.value, id)
-                library.trashFolder(root.value, accountId.value, id)
+            if (state.tagSettings(accountId, id, clean).isEmpty()) {
+                change(accountId, id, Property.FILE_TAG + clean.lowercase(), clean)
             }
         }
     }
 
+    override suspend fun removeTag(accountId: AccountId, fileId: FileId, tagId: TagId) = write {
+        val tag = library.selectTagsOfFile(accountId.value, fileId.value).executeAsList().find { it.id == tagId.value }
+        if (tag != null) {
+            state.tagSettings(accountId, fileId, tag.name).forEach { change(accountId, fileId, it, "") }
+            library.deleteUnusedTags(accountId.value)
+        }
+    }
+
+    override suspend fun trash(accountId: AccountId, items: Selection) = write {
+        val now = clock.now()
+        // Items already in the trash keep their own entry there.
+        for (id in items.files) {
+            val file = library.selectFile(accountId.value, id.value).executeAsOneOrNull()
+            if (file != null && file.trash_root == null) state.set(accountId, id.value, Property.FILE_TRASHED, Property.YES, now)
+        }
+        val folders = items.folders.filter { state.isLiveFolder(accountId, it) }
+        folders.forEach { state.set(accountId, it.value, Property.FOLDER_TRASHED, Property.YES, now) }
+        state.project(accountId, items.files, foldersChanged = folders.isNotEmpty())
+    }
+
     override suspend fun restoreFromTrash(accountId: AccountId, items: Selection) = write {
+        val now = clock.now()
         // Folders first, so a file whose folder is restored alongside it returns to that folder.
         for (id in items.folders) {
             val row = library.selectFolder(accountId.value, id.value).executeAsOneOrNull() ?: continue
             if (row.trash_root != id.value) continue
-            val parent = row.parent_id?.let(::FolderId)?.takeIf { writer.isLiveFolder(accountId, it) }
+            val parent = row.parent_id?.let(::FolderId)?.takeIf { state.isLiveFolder(accountId, it) }
             val name = writer.availableFolderName(accountId, parent, row.name, id)
-            library.moveFolder(parent?.value, accountId.value, id.value)
-            library.renameFolder(name, accountId.value, id.value)
-            library.restoreFolders(accountId.value, id.value)
-            library.restoreFiles(accountId.value, id.value)
+            state.set(accountId, id.value, Property.FOLDER_PARENT, parent?.value.orEmpty(), now)
+            state.set(accountId, id.value, Property.FOLDER_NAME, name, now)
+            state.set(accountId, id.value, Property.FOLDER_TRASHED, "", now)
+            state.project(accountId, emptySet(), foldersChanged = true)
         }
         for (id in items.files) {
             val row = library.selectFile(accountId.value, id.value).executeAsOneOrNull() ?: continue
             if (row.trash_root != id.value || row.purging == 1L) continue
-            val folder = row.folder_id?.let(::FolderId)?.takeIf { writer.isLiveFolder(accountId, it) }
-            val name = writer.availableName(accountId, folder, row.name, id)
-            library.moveFile(folder?.value, accountId.value, id.value)
-            setName(accountId, id, name)
-            library.restoreFiles(accountId.value, id.value)
+            state.set(accountId, id.value, Property.FILE_TRASHED, "", now)
+            place(accountId, row, row.folder_id?.let(::FolderId)?.takeIf { state.isLiveFolder(accountId, it) })
         }
     }
 
     override suspend fun requestPurge(accountId: AccountId, items: Selection) = write {
-        for (root in items.files.map { it.value } + items.folders.map { it.value }) {
-            library.purgeFiles(accountId.value, root)
-            library.deleteTrashedFolders(accountId.value, root)
-        }
+        purge(accountId, items.files.map { it.value } + items.folders.map { it.value })
     }
 
     override suspend fun emptyTrash(accountId: AccountId) = write {
-        library.purgeAllTrashedFiles(accountId.value)
-        library.deleteAllTrashedFolders(accountId.value)
-        Unit
+        purge(accountId, library.selectTrashRoots(accountId.value).executeAsList())
+    }
+
+    private fun purge(accountId: AccountId, roots: List<String>) {
+        val now = clock.now()
+        val files = roots.flatMap { library.selectTrashedFileIds(accountId.value, it).executeAsList() }
+        for (id in files) {
+            // Trashed in its own right, or it would reappear at the top level now that its folder goes.
+            state.set(accountId, id, Property.FILE_TRASHED, Property.YES, now)
+            library.setPurging(1, accountId.value, id)
+        }
+        val folders = roots.flatMap { library.selectTrashedFolderIds(accountId.value, it).executeAsList() }
+        folders.forEach { state.set(accountId, it, Property.FOLDER_DELETED, Property.YES, now) }
+        state.project(accountId, files.mapTo(mutableSetOf(), ::FileId), foldersChanged = folders.isNotEmpty())
     }
 
     private fun validName(name: String): String {

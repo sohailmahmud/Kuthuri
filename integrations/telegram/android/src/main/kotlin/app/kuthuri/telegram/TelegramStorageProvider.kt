@@ -1,6 +1,7 @@
 package app.kuthuri.telegram
 
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.storage.JournalRecord
 import app.kuthuri.storage.Manifest
 import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ManifestKind
@@ -9,6 +10,7 @@ import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageContainer
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
+import app.kuthuri.storage.Tombstone
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -95,7 +97,7 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
     override suspend fun upload(
         containerRef: String,
         file: Path,
-        manifest: ObjectManifest,
+        manifest: Manifest,
         preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef {
@@ -249,14 +251,31 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         session.connection().send(TdApi.DeleteMessages(chatId, longArrayOf(messageId), true))
     }
 
-    override fun enumerate(containerRef: String): Flow<RemoteEntry> = flow {
+    override fun changes(containerRef: String): Flow<Unit> = flow {
+        val chatId = containerRef.toLong()
+        session.connection().withUpdates { updates ->
+            for (update in updates) {
+                // Messages this device is still sending have a sending state.
+                if (update is TdApi.UpdateNewMessage && update.message.chatId == chatId && update.message.sendingState == null) {
+                    emit(Unit)
+                }
+            }
+        }
+    }
+
+    override fun enumerate(containerRef: String, after: RemoteRef?): Flow<RemoteEntry> = flow {
         val td = session.connection()
+        // Message ids increase within a channel. A cursor from another channel means nothing here.
+        val last = after?.let(::parse)?.takeIf { it.first == containerRef.toLong() }?.second ?: 0
         var from = 0L
         while (true) {
             // TDLib may return fewer messages than asked for; only an empty page marks the end.
             val page = td.send(TdApi.GetChatHistory(containerRef.toLong(), from, 0, 100, false)).messages
             if (page.isEmpty()) break
-            page.forEach { message -> message?.toEntry()?.let { emit(it) } }
+            for (message in page.filterNotNull()) {
+                if (message.id <= last) return@flow
+                message.toEntry()?.let { emit(it) }
+            }
             from = page.last { it != null }.id
         }
     }
@@ -266,16 +285,26 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         val body = content
         val manifest = when (body) {
             is TdApi.MessageDocument -> ManifestCodec.decode(body.caption.text)
-                ?.takeIf { it.isObjectOf(body.document.document.size) }
+                ?.takeIf { it.describes(body.document.document.size) }
             is TdApi.MessageText -> ManifestCodec.decode(body.text.text)
-                ?.takeIf { it !is ObjectManifest || it.kind == ManifestKind.REFERENCE }
+                ?.takeIf { it.isComplete() }
             else -> null
         } ?: return null
         return RemoteEntry(RemoteRef("$chatId/$id"), manifest, Instant.fromEpochSeconds(date.toLong()))
     }
 
-    private fun Manifest.isObjectOf(size: Long) =
-        this is ObjectManifest && kind == ManifestKind.OBJECT && version.sizeBytes == size
+    private fun Manifest.describes(size: Long) = when (this) {
+        is ObjectManifest -> kind == ManifestKind.OBJECT && version.sizeBytes == size
+        is JournalRecord -> (body as? JournalRecord.Body.Attached)?.sizeBytes == size
+        is Tombstone -> false
+    }
+
+    /** True for a record that needs no content of its own. */
+    private fun Manifest.isComplete() = when (this) {
+        is ObjectManifest -> kind == ManifestKind.REFERENCE
+        is JournalRecord -> body is JournalRecord.Body.Inline
+        is Tombstone -> true
+    }
 
     private fun parse(ref: RemoteRef): Pair<Long, Long> {
         val parts = ref.value.split('/').mapNotNull { it.toLongOrNull() }

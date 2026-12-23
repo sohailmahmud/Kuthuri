@@ -45,7 +45,25 @@ data class FileVersion(
     val createdAt: Instant,
     val deviceId: DeviceId,
     val media: MediaInfo? = null,
+    /** The versions this one was made from, as known on the device that made it. Empty for a file's first version. */
+    val parents: List<VersionId> = emptyList(),
 )
+
+/** The versions nothing newer was made from. More than one means that devices changed the file independently. */
+fun List<FileVersion>.heads(): List<FileVersion> {
+    val replaced = flatMapTo(mutableSetOf()) { it.parents }
+    return filter { it.id !in replaced }
+}
+
+/**
+ * True if the user has to decide which version is right: the file was changed independently on two devices, or was
+ * changed on one while being deleted for good on another.
+ */
+fun List<FileVersion>.isConflicted(): Boolean {
+    val heads = heads()
+    val known = mapTo(mutableSetOf()) { it.id }
+    return heads.size > 1 || heads.any { head -> head.parents.isNotEmpty() && head.parents.none { it in known } }
+}
 
 /** Facts read from inside a photo or video. */
 data class MediaInfo(

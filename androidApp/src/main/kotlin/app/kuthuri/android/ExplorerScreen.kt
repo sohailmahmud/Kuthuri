@@ -55,7 +55,7 @@ import app.kuthuri.domain.Tag
 import org.koin.androidx.compose.koinViewModel
 
 /** A question or form shown over the explorer. */
-private enum class Prompt { NEW_FOLDER, RENAME, TAG, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
+private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
 
 @Composable
 fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
@@ -63,6 +63,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     val listing by viewModel.listing.collectAsStateWithLifecycle()
     val path by viewModel.path.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    val overview by viewModel.overview.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var prompt by rememberSaveable { mutableStateOf<Prompt?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.add(it) }
@@ -77,6 +78,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
             state.isFiltered -> {
                 viewModel.setCategory(null)
                 viewModel.setTag(null)
+                viewModel.setConflictsOnly(false)
             }
             state.tab != Tab.FILES -> viewModel.open(Tab.FILES)
             state.folderId != null -> viewModel.open(folders.lastOrNull()?.parentId)
@@ -119,7 +121,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
                 TransferList(viewModel)
             } else {
                 if (state.tab == Tab.FILES && state.selection.size == 0 && state.carried == null) {
-                    Filters(state, tags.orEmpty(), viewModel)
+                    Filters(state, tags.orEmpty(), overview?.conflicts ?: 0, viewModel)
                 }
                 Box(Modifier.weight(1f)) { FileList(state, listing, viewModel) }
             }
@@ -162,6 +164,7 @@ private fun Prompts(
             }
         }
         Prompt.TAG -> NameDialog(R.string.add_tag, "", onDone) { viewModel.addTag(files, it) }
+        Prompt.SYNC -> SyncSheet(viewModel, onDone)
         Prompt.DELETE_SELECTED -> DeleteDialog(onDone) { viewModel.deleteForever(state.selection) }
         Prompt.EMPTY_TRASH -> DeleteDialog(onDone) { viewModel.deleteForever(null) }
         Prompt.SIGN_OUT -> ConfirmDialog(
@@ -219,6 +222,7 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
                             R.string.sort_name to { viewModel.setSort(FileSort.NAME) },
                             R.string.sort_added to { viewModel.setSort(FileSort.ADDED) },
                             R.string.sort_size to { viewModel.setSort(FileSort.SIZE) },
+                            R.string.sync to { ask(Prompt.SYNC) },
                             R.string.check_storage to viewModel::checkStorage,
                             R.string.sign_out to { ask(Prompt.SIGN_OUT) },
                         ),
@@ -317,11 +321,18 @@ private fun AddButton(onAddFiles: () -> Unit, onNewFolder: () -> Unit) {
 }
 
 @Composable
-private fun Filters(state: ExplorerState, tags: List<Tag>, viewModel: ExplorerViewModel) {
+private fun Filters(state: ExplorerState, tags: List<Tag>, conflicts: Int, viewModel: ExplorerViewModel) {
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         Arrangement.spacedBy(8.dp),
     ) {
+        // Kept while selected, so that the filter can be switched off after the last conflict is settled.
+        if (conflicts > 0 || state.conflictsOnly) {
+            FilterChip(
+                state.conflictsOnly, { viewModel.setConflictsOnly(!state.conflictsOnly) },
+                { Text(stringResource(R.string.conflicting)) },
+            )
+        }
         for ((category, label) in CATEGORIES) {
             val selected = state.category == category
             FilterChip(selected, { viewModel.setCategory(category.takeIf { !selected }) }, { Text(stringResource(label)) })

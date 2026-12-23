@@ -1,0 +1,68 @@
+-- Adds synchronization between devices and version history. The organisation made so far, which only existed on this
+-- device, becomes unpublished changes so that the first synchronization shares it.
+
+ALTER TABLE accounts ADD COLUMN sync_cursor TEXT;
+ALTER TABLE accounts ADD COLUMN clock INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN assigned_seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN published_seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN entries_since_snapshot INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN last_synced_at INTEGER;
+ALTER TABLE files ADD COLUMN conflict INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE file_versions ADD COLUMN parents TEXT NOT NULL DEFAULT '';
+ALTER TABLE transfer_jobs ADD COLUMN parents TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX files_in_conflict ON files(account_id) WHERE conflict = 1;
+
+-- The user's organisation of their files: one row for each setting of each file, folder and device. The row with the
+-- highest stamp wins, then the highest device id. See docs/telegram/storage-format.md for the properties.
+CREATE TABLE sync_state (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    entity_id TEXT NOT NULL,
+    property TEXT NOT NULL,
+    value TEXT NOT NULL,
+    stamp INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    -- The journal entry that carries this device's change; NULL until one does, and 0 for another device's change.
+    seq INTEGER,
+    PRIMARY KEY (account_id, entity_id, property)
+);
+
+CREATE INDEX sync_state_unpublished ON sync_state(account_id, stamp) WHERE seq IS NULL;
+CREATE INDEX sync_state_by_entry ON sync_state(account_id, seq) WHERE seq > 0;
+CREATE INDEX sync_state_by_folder ON sync_state(account_id, value) WHERE property = 'f.folder';
+CREATE INDEX sync_state_folders ON sync_state(account_id, entity_id) WHERE property IN ('d.parent', 'd.name', 'd.trash', 'd.deleted');
+
+CREATE TABLE sync_devices (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    has_gap INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    PRIMARY KEY (account_id, device_id)
+);
+
+-- Folders could be made before anything needed this device's identity.
+INSERT INTO devices(id, name, is_local, created_at)
+SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-a' ||
+    substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))), '', 1, 0
+WHERE NOT EXISTS (SELECT 1 FROM devices WHERE is_local = 1);
+
+INSERT INTO sync_state SELECT f.account_id, f.id, 'f.folder', f.folder_id, f.added_at, d.id, NULL
+FROM files f JOIN devices d ON d.is_local = 1 WHERE f.folder_id IS NOT NULL;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'f.name', f.name, f.added_at, d.id, NULL
+FROM files f JOIN file_versions v ON v.account_id = f.account_id AND v.id = f.current_version_id JOIN devices d ON d.is_local = 1 WHERE f.name != v.name;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'f.favorite', '1', f.added_at, d.id, NULL
+FROM files f JOIN devices d ON d.is_local = 1 WHERE f.favorite = 1;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'f.trash', '1', f.added_at, d.id, NULL
+FROM files f JOIN devices d ON d.is_local = 1 WHERE f.trash_root = f.id OR f.purging = 1;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'f.tag.' || lower(t.name), t.name, f.added_at, d.id, NULL
+FROM files f JOIN file_tags ft ON ft.account_id = f.account_id AND ft.file_id = f.id
+JOIN tags t ON t.account_id = ft.account_id AND t.id = ft.tag_id JOIN devices d ON d.is_local = 1 WHERE 1;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'd.name', f.name, f.created_at, d.id, NULL
+FROM folders f JOIN devices d ON d.is_local = 1 WHERE 1;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'd.parent', f.parent_id, f.created_at, d.id, NULL
+FROM folders f JOIN devices d ON d.is_local = 1 WHERE f.parent_id IS NOT NULL;
+INSERT INTO sync_state SELECT f.account_id, f.id, 'd.trash', '1', f.created_at, d.id, NULL
+FROM folders f JOIN devices d ON d.is_local = 1 WHERE f.trash_root = f.id;
+
+UPDATE accounts SET clock = coalesce((SELECT max(stamp) FROM sync_state WHERE account_id = accounts.id), 0);

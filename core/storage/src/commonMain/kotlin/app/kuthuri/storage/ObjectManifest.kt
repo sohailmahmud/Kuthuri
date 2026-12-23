@@ -16,6 +16,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 
 enum class ManifestKind {
     /** Attached to the content it describes. */
@@ -31,8 +33,44 @@ sealed interface Manifest
 /** Describes one version of a file. */
 data class ObjectManifest(val kind: ManifestKind, val version: FileVersion) : Manifest
 
-/** Says that a file was deleted for good, so its earlier records must be ignored. */
-data class Tombstone(val fileId: FileId, val deletedAt: Instant, val deviceId: DeviceId) : Manifest
+/**
+ * Says that a file was deleted for good. It lists the versions its author knew of: any other was made independently
+ * and must survive.
+ */
+data class Tombstone(
+    val fileId: FileId,
+    val versions: Set<VersionId>,
+    val deletedAt: Instant,
+    val deviceId: DeviceId,
+) : Manifest {
+    companion object {
+        /** More versions than this need several tombstones. */
+        const val MAX_VERSIONS = 90
+    }
+}
+
+/** Carries changes to how files are organised. */
+data class JournalRecord(
+    val deviceId: DeviceId,
+    /** The entry's number among this device's entries, or 0 for a snapshot, which stands for all entries it covers. */
+    val sequence: Long,
+    val body: Body,
+) : Manifest {
+    val isSnapshot get() = sequence == 0L
+
+    /** An encoded [JournalPayload]. */
+    sealed interface Body {
+        data class Inline(val bytes: ByteString) : Body
+
+        /** Too long for the record itself, so it is stored as the record's content. */
+        data class Attached(val hash: ContentHash, val sizeBytes: Long) : Body
+    }
+
+    companion object {
+        /** What fits in a Telegram text message after Base64. */
+        const val MAX_INLINE_BYTES = 2_900
+    }
+}
 
 /**
  * Text form of [Manifest]. The output is plain ASCII: messaging services normalise or strip some Unicode, which
@@ -41,6 +79,9 @@ data class Tombstone(val fileId: FileId, val deletedAt: Instant, val deviceId: D
 object ManifestCodec {
     /** Telegram's caption limit for accounts without Premium, in UTF-16 units. */
     const val MAX_LENGTH = 1024
+
+    /** Telegram's limit for a message without content. */
+    private const val MAX_TEXT_LENGTH = 4096
 
     private const val HEADER = "#kuthuri"
     private const val VERSION = 1
@@ -64,6 +105,7 @@ object ManifestCodec {
         @SerialName("w") val width: Int? = null,
         @SerialName("y") val height: Int? = null,
         @SerialName("l") val durationMs: Long? = null,
+        @SerialName("p") val parents: List<String>? = null,
     )
 
     @Serializable
@@ -73,6 +115,18 @@ object ManifestCodec {
         @SerialName("f") val fileId: String,
         @SerialName("d") val deviceId: String,
         @SerialName("c") val deletedAt: Long,
+        @SerialName("r") val versions: List<String>,
+    )
+
+    @Serializable
+    private data class JournalWire(
+        @SerialName("v") val schema: Int,
+        @SerialName("k") val kind: String,
+        @SerialName("d") val deviceId: String,
+        @SerialName("q") val sequence: Long,
+        @SerialName("b") val inline: String? = null,
+        @SerialName("h") val hash: String? = null,
+        @SerialName("s") val sizeBytes: Long? = null,
     )
 
     /** @throws StorageException.Rejected if the metadata does not fit in [MAX_LENGTH]. */
@@ -82,9 +136,21 @@ object ManifestCodec {
             TombstoneWire.serializer(),
             TombstoneWire(
                 VERSION, "d", manifest.fileId.value, manifest.deviceId.value, manifest.deletedAt.toEpochMilliseconds(),
+                manifest.versions.map { it.value },
             ),
         )
-    }
+        is JournalRecord -> {
+            val inline = manifest.body as? JournalRecord.Body.Inline
+            val attached = manifest.body as? JournalRecord.Body.Attached
+            json.encodeToString(
+                JournalWire.serializer(),
+                JournalWire(
+                    VERSION, "e", manifest.deviceId.value, manifest.sequence,
+                    inline?.let { base64.encode(it.bytes.toByteArray()) }, attached?.hash?.hex, attached?.sizeBytes,
+                ),
+            )
+        }
+    }.also { check(HEADER.length + 1 + it.length <= MAX_TEXT_LENGTH) { "Record is too long" } }
 
     private fun encodeVersion(manifest: ObjectManifest): String {
         val v = manifest.version
@@ -104,6 +170,7 @@ object ManifestCodec {
             width = v.media?.width,
             height = v.media?.height,
             durationMs = v.media?.duration?.inWholeMilliseconds,
+            parents = v.parents.map { it.value }.takeIf { it.isNotEmpty() },
         )
         val text = json.encodeToString(Wire.serializer(), wire)
         if (HEADER.length + 1 + text.length > MAX_LENGTH) {
@@ -117,7 +184,10 @@ object ManifestCodec {
         if (!text.startsWith(HEADER + "\n")) return null
         return try {
             val body = json.parseToJsonElement(text.substring(HEADER.length + 1)).jsonObject
-            if (body["k"]?.jsonPrimitive?.content == "d") return decodeTombstone(body)
+            when (body["k"]?.jsonPrimitive?.content) {
+                "d" -> return decodeTombstone(body)
+                "e" -> return decodeJournal(body)
+            }
             val wire = json.decodeFromJsonElement(Wire.serializer(), body)
             if (wire.schema != VERSION || wire.sizeBytes < 0) return null
             ObjectManifest(
@@ -143,6 +213,7 @@ object ManifestCodec {
                         height = wire.height,
                         duration = wire.durationMs?.milliseconds,
                     ).takeIf { it != MediaInfo() },
+                    parents = wire.parents.orEmpty().map { VersionId(Uuid.parse(it).toString()) },
                 ),
             )
         } catch (_: IllegalArgumentException) {
@@ -157,8 +228,24 @@ object ManifestCodec {
         if (wire.schema != VERSION) return null
         return Tombstone(
             fileId = FileId(Uuid.parse(wire.fileId).toString()),
+            versions = wire.versions.map { VersionId(Uuid.parse(it).toString()) }.toSet(),
             deletedAt = Instant.fromEpochMilliseconds(wire.deletedAt),
             deviceId = DeviceId(Uuid.parse(wire.deviceId).toString()),
+        )
+    }
+
+    private fun decodeJournal(body: JsonObject): JournalRecord? {
+        val wire = json.decodeFromJsonElement(JournalWire.serializer(), body)
+        if (wire.schema != VERSION || wire.sequence < 0) return null
+        return JournalRecord(
+            deviceId = DeviceId(Uuid.parse(wire.deviceId).toString()),
+            sequence = wire.sequence,
+            body = when {
+                wire.inline != null -> JournalRecord.Body.Inline(base64.decode(wire.inline).toByteString())
+                wire.hash != null && wire.sizeBytes != null ->
+                    JournalRecord.Body.Attached(ContentHash(wire.hash), wire.sizeBytes)
+                else -> return null
+            },
         )
     }
 }

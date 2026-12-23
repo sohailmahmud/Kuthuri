@@ -14,9 +14,20 @@ CREATE TABLE accounts (
     container_ref TEXT NOT NULL,
     last_full_scan_at INTEGER,
     created_at INTEGER NOT NULL,
+    -- The newest remote entry already read.
+    sync_cursor TEXT,
+    -- The highest change stamp seen, so that a new change always sorts after it.
+    clock INTEGER NOT NULL DEFAULT 0,
+    -- assigned_seq is one more than published_seq while an entry is on its way.
+    assigned_seq INTEGER NOT NULL DEFAULT 0,
+    published_seq INTEGER NOT NULL DEFAULT 0,
+    entries_since_snapshot INTEGER NOT NULL DEFAULT 0,
+    last_synced_at INTEGER,
     UNIQUE (provider, account_key)
 );
 
+-- Everything except sync_cursor and the other bookkeeping in accounts can be rebuilt from sync_state, file_versions
+-- and remote_objects. The organisation columns below, folders, tags and file_tags are a view of sync_state.
 CREATE TABLE files (
     id TEXT NOT NULL,
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -35,6 +46,8 @@ CREATE TABLE files (
     trash_root TEXT,
     -- 1 once deletion for good was requested.
     purging INTEGER NOT NULL DEFAULT 0,
+    -- 1 while the user has to choose between versions.
+    conflict INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, id)
 );
 
@@ -42,6 +55,7 @@ CREATE INDEX files_by_name ON files(account_id, folder_id, name COLLATE NOCASE);
 CREATE INDEX files_by_date ON files(account_id, folder_id, added_at);
 CREATE INDEX files_by_size ON files(account_id, folder_id, size_bytes);
 CREATE INDEX files_by_trash ON files(account_id, trash_root);
+CREATE INDEX files_in_conflict ON files(account_id) WHERE conflict = 1;
 
 CREATE TABLE file_versions (
     id TEXT NOT NULL,
@@ -59,6 +73,8 @@ CREATE TABLE file_versions (
     width INTEGER,
     height INTEGER,
     duration_ms INTEGER,
+    -- Comma-separated version ids.
+    parents TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (account_id, id),
     FOREIGN KEY (account_id, file_id) REFERENCES files(account_id, id) ON DELETE CASCADE
 );
@@ -92,14 +108,23 @@ INSERT INTO accounts(id, provider, account_key, container_ref, created_at) VALUE
 
 -- A different container has not been scanned yet.
 updateContainer:
-UPDATE accounts SET container_ref = :ref, last_full_scan_at = NULL WHERE id = :id AND container_ref != :ref;
+UPDATE accounts SET container_ref = :ref, last_full_scan_at = NULL, sync_cursor = NULL,
+    assigned_seq = 0, published_seq = 0 WHERE id = :id AND container_ref != :ref;
 
 setLastFullScan:
 UPDATE accounts SET last_full_scan_at = ? WHERE id = ?;
 
 insertFile:
-INSERT INTO files(id, account_id, folder_id, name, search_text, current_version_id, category, size_bytes, added_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO files(id, account_id, current_version_id, category, size_bytes, added_at) VALUES (?, ?, ?, ?, ?, ?);
+
+setCurrentVersion:
+UPDATE files SET current_version_id = ?, category = ?, size_bytes = ?, added_at = ? WHERE account_id = ? AND id = ?;
+
+setConflict:
+UPDATE files SET conflict = ? WHERE account_id = ? AND id = ?;
+
+countConflicts:
+SELECT count(*) FROM files WHERE account_id = ? AND conflict = 1 AND trash_root IS NULL;
 
 fileExists:
 SELECT EXISTS (SELECT 1 FROM files WHERE account_id = ? AND id = ?);
@@ -112,15 +137,21 @@ WHERE account_id = :accountId AND id = :id AND (added_at < :createdAt OR (added_
 insertVersion:
 INSERT OR IGNORE INTO file_versions(
     id, account_id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id,
-    taken_at, width, height, duration_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    taken_at, width, height, duration_ms, parents
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectVersion:
 SELECT * FROM file_versions WHERE account_id = ? AND id = ?;
 
+selectVersionsOfFile:
+SELECT * FROM file_versions WHERE account_id = ? AND file_id = ? ORDER BY created_at DESC, id DESC;
+
+deleteVersion:
+DELETE FROM file_versions WHERE account_id = ? AND file_id = ? AND id = ?;
+
 selectVersionByContent:
 SELECT v.* FROM file_versions v
-JOIN files f ON f.account_id = v.account_id AND f.id = v.file_id
+JOIN files f ON f.account_id = v.account_id AND f.id = v.file_id AND f.current_version_id = v.id
 WHERE v.account_id = :accountId AND v.sha256 = :sha256 AND v.name = :name
     AND f.folder_id IS :folderId AND f.trash_root IS NULL
 ORDER BY v.created_at LIMIT 1;
@@ -142,10 +173,6 @@ DELETE FROM remote_objects WHERE account_id = ? AND ref = ?;
 
 deleteFile:
 DELETE FROM files WHERE account_id = ? AND id = ?;
-
--- A file this device is purging still has remote objects to delete, so it is kept until that is done.
-deleteFileUnlessPurging:
-DELETE FROM files WHERE account_id = ? AND id = ? AND purging = 0;
 
 insertObject:
 INSERT OR IGNORE INTO remote_objects(account_id, ref, sha256, size_bytes, status, recorded_at)

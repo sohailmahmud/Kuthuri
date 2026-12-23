@@ -1,6 +1,8 @@
 package app.kuthuri.android
 
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -40,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kuthuri.domain.FileCategory
 import app.kuthuri.domain.FileDetails
+import app.kuthuri.domain.FileEntry
 import app.kuthuri.domain.Selection
+import app.kuthuri.domain.StoredVersion
 import kotlin.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,18 +66,25 @@ fun FileDetailsContent(details: FileDetails, viewModel: ExplorerViewModel) {
     var renaming by rememberSaveable { mutableStateOf(false) }
     var tagging by rememberSaveable { mutableStateOf(false) }
 
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.addVersion(file, uri)
+    }
+
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
         Arrangement.spacedBy(12.dp),
     ) {
         Text(file.name, style = MaterialTheme.typography.titleLarge)
+        if (file.hasConflict) {
+            Text(stringResource(R.string.conflict_explanation), color = MaterialTheme.colorScheme.error)
+        }
         val category = FileCategory.of(version.mimeType)
         if (category == FileCategory.IMAGE || category == FileCategory.VIDEO) {
             Box(Modifier.fillMaxWidth().height(220.dp)) { Preview(version, viewModel, ContentScale.Fit) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (file.isAvailable) {
-                Button({ viewModel.download(file) }) { Text(stringResource(R.string.download)) }
+                Button({ viewModel.download(version) }) { Text(stringResource(R.string.download)) }
             } else {
                 Text(stringResource(R.string.unavailable), color = MaterialTheme.colorScheme.error)
             }
@@ -111,9 +123,41 @@ fun FileDetailsContent(details: FileDetails, viewModel: ExplorerViewModel) {
                 media.duration?.let { Fact(R.string.detail_duration, DateUtils.formatElapsedTime(it.inWholeSeconds)) }
             }
         }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(stringResource(R.string.versions), style = MaterialTheme.typography.titleMedium)
+            TextButton({ pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.add_version)) }
+        }
+        details.versions.forEach { Version(it, file, viewModel) }
     }
     if (renaming) NameDialog(R.string.rename, file.name, { renaming = false }) { viewModel.renameFile(file.id, it) }
     if (tagging) NameDialog(R.string.add_tag, "", { tagging = false }) { viewModel.addTag(only, it) }
+}
+
+@Composable
+private fun Version(stored: StoredVersion, file: FileEntry, viewModel: ExplorerViewModel) {
+    val version = stored.version
+    Column {
+        Text(formatTime(version.createdAt))
+        val state = when {
+            stored.isCandidate -> stringResource(R.string.version_candidate)
+            version.id == file.version.id -> stringResource(R.string.version_current)
+            else -> null
+        }
+        Text(
+            listOfNotNull(formatSize(version.sizeBytes), stored.deviceName, state).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        // The current version's actions are at the top of the sheet.
+        if (version.id == file.version.id && !stored.isCandidate) return@Column
+        if (!stored.isAvailable) {
+            Text(stringResource(R.string.unavailable), color = MaterialTheme.colorScheme.error)
+            return@Column
+        }
+        Row {
+            TextButton({ viewModel.download(version) }) { Text(stringResource(R.string.download)) }
+            TextButton({ viewModel.useVersion(file, version) }) { Text(stringResource(R.string.use_version)) }
+        }
+    }
 }
 
 @Composable

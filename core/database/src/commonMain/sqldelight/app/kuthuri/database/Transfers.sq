@@ -23,7 +23,8 @@ CREATE TABLE transfer_jobs (
     taken_at INTEGER,
     width INTEGER,
     height INTEGER,
-    duration_ms INTEGER
+    duration_ms INTEGER,
+    parents TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX transfer_jobs_by_state ON transfer_jobs(account_id, state, created_at);
