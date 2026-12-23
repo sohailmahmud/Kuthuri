@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only restored files can be handed to other apps, one at a time. -->
+<!-- Only restored files, and vault files the user opens elsewhere, can be handed to other apps, one at a time. -->
 <paths>
     <files-path name="restored" path="../no_backup/restored/" />
+    <files-path name="vault" path="../no_backup/vault-open/" />
 </paths>

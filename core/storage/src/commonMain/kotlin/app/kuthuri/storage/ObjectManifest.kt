@@ -106,6 +106,7 @@ object ManifestCodec {
         @SerialName("y") val height: Int? = null,
         @SerialName("l") val durationMs: Long? = null,
         @SerialName("p") val parents: List<String>? = null,
+        @SerialName("z") val sealed: String? = null,
     )
 
     @Serializable
@@ -171,6 +172,7 @@ object ManifestCodec {
             height = v.media?.height,
             durationMs = v.media?.duration?.inWholeMilliseconds,
             parents = v.parents.map { it.value }.takeIf { it.isNotEmpty() },
+            sealed = v.sealed,
         )
         val text = json.encodeToString(Wire.serializer(), wire)
         if (HEADER.length + 1 + text.length > MAX_LENGTH) {
@@ -214,6 +216,7 @@ object ManifestCodec {
                         duration = wire.durationMs?.milliseconds,
                     ).takeIf { it != MediaInfo() },
                     parents = wire.parents.orEmpty().map { VersionId(Uuid.parse(it).toString()) },
+                    sealed = wire.sealed,
                 ),
             )
         } catch (_: IllegalArgumentException) {

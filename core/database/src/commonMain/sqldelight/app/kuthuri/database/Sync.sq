@@ -12,6 +12,9 @@ CREATE TABLE sync_state (
     PRIMARY KEY (account_id, entity_id, property)
 );
 
+-- Finds a few rows among the settings of every file.
+CREATE INDEX sync_state_vaults ON sync_state(account_id, entity_id) WHERE property = 'k.password';
+
 CREATE INDEX sync_state_unpublished ON sync_state(account_id, stamp) WHERE seq IS NULL;
 CREATE INDEX sync_state_by_entry ON sync_state(account_id, seq) WHERE seq > 0;
 CREATE INDEX sync_state_by_folder ON sync_state(account_id, value) WHERE property = 'f.folder';
@@ -94,3 +97,8 @@ UPDATE accounts SET published_seq = ? WHERE id = ?;
 
 setCursor:
 UPDATE accounts SET sync_cursor = ?, entries_since_snapshot = ?, last_synced_at = ? WHERE id = ?;
+
+selectVaultKeys:
+SELECT p.entity_id, p.value AS by_password, r.value AS by_recovery FROM sync_state p
+JOIN sync_state r ON r.account_id = p.account_id AND r.entity_id = p.entity_id AND r.property = :recovery
+WHERE p.account_id = :accountId AND p.property = 'k.password' AND p.value != '' AND r.value != '' ORDER BY p.entity_id;

@@ -39,6 +39,7 @@ import app.kuthuri.domain.AuthState
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.get
 import org.koin.compose.koinInject
 
 class MainActivity : ComponentActivity() {
@@ -56,8 +57,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        get<VaultAutoLock>().onShown()
         // Other devices may have changed something while the app was not running.
         if (hasTelegramCredentials) lifecycleScope.launch { SyncWorker.request(applicationContext) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Turning the device leaves the app in sight.
+        if (!isChangingConfigurations) get<VaultAutoLock>().onHidden()
     }
 }
 

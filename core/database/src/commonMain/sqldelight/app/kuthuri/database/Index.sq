@@ -48,6 +48,8 @@ CREATE TABLE files (
     purging INTEGER NOT NULL DEFAULT 0,
     -- 1 while the user has to choose between versions.
     conflict INTEGER NOT NULL DEFAULT 0,
+    -- When a photo was taken, or the best guess at that.
+    shown_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, id)
 );
 
@@ -55,6 +57,8 @@ CREATE INDEX files_by_name ON files(account_id, folder_id, name COLLATE NOCASE);
 CREATE INDEX files_by_date ON files(account_id, folder_id, added_at);
 CREATE INDEX files_by_size ON files(account_id, folder_id, size_bytes);
 CREATE INDEX files_by_trash ON files(account_id, trash_root);
+CREATE INDEX files_on_timeline ON files(account_id, shown_at) WHERE category IN ('IMAGE', 'VIDEO');
+CREATE INDEX files_sealed ON files(account_id, added_at) WHERE category = 'SEALED';
 CREATE INDEX files_in_conflict ON files(account_id) WHERE conflict = 1;
 
 CREATE TABLE file_versions (
@@ -75,6 +79,8 @@ CREATE TABLE file_versions (
     duration_ms INTEGER,
     -- Comma-separated version ids.
     parents TEXT NOT NULL DEFAULT '',
+    -- Encrypted name and other details of a vault file. Its category is SEALED, and its other columns say nothing.
+    sealed TEXT,
     PRIMARY KEY (account_id, id),
     FOREIGN KEY (account_id, file_id) REFERENCES files(account_id, id) ON DELETE CASCADE
 );
@@ -115,10 +121,12 @@ setLastFullScan:
 UPDATE accounts SET last_full_scan_at = ? WHERE id = ?;
 
 insertFile:
-INSERT INTO files(id, account_id, current_version_id, category, size_bytes, added_at) VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO files(id, account_id, current_version_id, category, size_bytes, added_at, shown_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 setCurrentVersion:
-UPDATE files SET current_version_id = ?, category = ?, size_bytes = ?, added_at = ? WHERE account_id = ? AND id = ?;
+UPDATE files SET current_version_id = ?, category = ?, size_bytes = ?, added_at = ?, shown_at = ?
+WHERE account_id = ? AND id = ?;
 
 setConflict:
 UPDATE files SET conflict = ? WHERE account_id = ? AND id = ?;
@@ -131,14 +139,15 @@ SELECT EXISTS (SELECT 1 FROM files WHERE account_id = ? AND id = ?);
 
 -- Applies only if the given version is the newest.
 updateCurrentVersion:
-UPDATE files SET current_version_id = :versionId, category = :category, size_bytes = :size, added_at = :createdAt
+UPDATE files SET current_version_id = :versionId, category = :category, size_bytes = :size, added_at = :createdAt,
+    shown_at = :shownAt
 WHERE account_id = :accountId AND id = :id AND (added_at < :createdAt OR (added_at = :createdAt AND current_version_id < :versionId));
 
 insertVersion:
 INSERT OR IGNORE INTO file_versions(
     id, account_id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id,
-    taken_at, width, height, duration_ms, parents
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    taken_at, width, height, duration_ms, parents, sealed
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectVersion:
 SELECT * FROM file_versions WHERE account_id = ? AND id = ?;

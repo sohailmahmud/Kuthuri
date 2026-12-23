@@ -236,6 +236,7 @@ class SqlIndexStore(
             val accountId = job.accountId
             version?.let { writer.insertLocal(accountId, it, job.folderId, now) }
             remoteObject?.let { insert(accountId, it, now) }
+            countTransfer(job, outcome, now)
             val item = job.backup
             if (item == null) {
                 jobs.completeJob(outcome.name, id.value)
@@ -244,6 +245,18 @@ class SqlIndexStore(
                 jobs.deleteJob(id.value)
             }
         }
+    }
+
+    private fun countTransfer(job: TransferJob, outcome: TransferOutcome, now: Instant) {
+        val (up, down) = when (outcome) {
+            TransferOutcome.UPLOADED -> 1L to 0L
+            TransferOutcome.RESTORED -> 0L to 1L
+            TransferOutcome.REFERENCED, TransferOutcome.ALREADY_STORED -> return
+        }
+        val day = now.toEpochMilliseconds() / 86_400_000
+        val bytes = job.version.sizeBytes
+        db.statisticsQueries.insertDay(job.accountId.value, day)
+        db.statisticsQueries.addToDay(up, up * bytes, down, down * bytes, job.accountId.value, day)
     }
 
     override suspend fun unfinishedLocalPaths(): Set<String> =
@@ -261,7 +274,7 @@ private fun Transfer_jobs.toDomain() = TransferJob(
     state = TransferState.valueOf(state),
     version = fileVersion(
         version_id, file_id, name, mime_type, sha256, size_bytes, modified_at, version_created_at, device_id,
-        taken_at, width, height, duration_ms, parents,
+        taken_at, width, height, duration_ms, parents, sealed_,
     ),
     localPath = local_path,
     bytesDone = bytes_done,
@@ -303,4 +316,5 @@ private fun TransferJob.toRow() = Transfer_jobs(
     parents = version.parents.joinToString(",") { it.value },
     backup_source = backup?.source?.value,
     backup_key = backup?.key,
+    sealed_ = version.sealed,
 )

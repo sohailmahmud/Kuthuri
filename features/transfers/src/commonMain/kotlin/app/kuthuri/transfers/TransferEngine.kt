@@ -23,6 +23,7 @@ import app.kuthuri.domain.TransferState
 import app.kuthuri.domain.TransferStore
 import app.kuthuri.domain.VersionId
 import app.kuthuri.domain.heads
+import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
@@ -65,6 +66,8 @@ class UploadSource(
     val name: String,
     val mimeType: String,
     val modifiedAt: Instant?,
+    /** For a vault file. [open] then gives encrypted content, and the other values reveal nothing. */
+    val sealed: String? = null,
     val open: () -> Source,
 )
 
@@ -155,7 +158,10 @@ class TransferEngine(
                     stored != null -> listOf(stored.id)
                     else -> heads(accountId, replaces.id)
                 },
+                sealed = source.sealed,
             )
+            // Found out now, while the user is still there to choose another name.
+            ManifestCodec.encode(ObjectManifest(ManifestKind.OBJECT, version))
             val job = newJob(jobId, accountId, TransferDirection.UPLOAD, version, staged.toString(), now, folderId)
             transfers.add(job.copy(backup = backup?.item))
             JobId(jobId)

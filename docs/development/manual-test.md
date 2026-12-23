@@ -40,3 +40,9 @@ spare account.
 22. **Limited access:** on Android 14 or later allow only some photos. The backup screen says so. Withdraw access in the
     system settings: the history says that access was refused, and nothing is deleted.
 23. **Reinstall with backup:** clear the app's data and set up the same backup. No photo is sent again.
+24. **Vault:** create a vault and add a photo, a video and a PDF. In the Telegram app the documents have no name or preview
+    and do not open. In Kuthuri they open, and a saved copy equals the original.
+25. **Vault on a second device:** it asks for the password. The recovery key also works, and then asks for a new password,
+    which the first device needs from then on.
+26. **Vault locking:** leave the app for over a minute, and the vault is locked. It does not show in the list of recent
+    apps. Turn on fingerprint unlocking and try it; then add a fingerprint to the phone, and the password is needed again.

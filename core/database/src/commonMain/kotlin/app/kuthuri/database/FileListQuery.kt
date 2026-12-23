@@ -36,11 +36,14 @@ internal class FileListQuery(
             }
             FileScope.Everywhere -> conditions += "f.trash_root IS NULL"
             FileScope.Trash -> conditions += "f.trash_root = f.id AND f.purging = 0"
+            FileScope.Vault -> conditions += "f.category = '$SEALED' AND f.purging = 0"
             is FileScope.Only -> {
                 conditions += "f.id = ?"
                 arguments += scope.fileId.value
             }
         }
+        if (query.scope !is FileScope.Vault && query.scope !is FileScope.Only) conditions += "f.category != '$SEALED'"
+        if (query.mediaOnly) conditions += "f.category IN ('IMAGE', 'VIDEO')"
         for (word in query.text.lowercase().split(' ', '\t', '\n').filter { it.isNotEmpty() }) {
             conditions += "instr(f.search_text, ?) > 0"
             arguments += word
@@ -60,13 +63,15 @@ internal class FileListQuery(
             FileSort.NAME -> "name COLLATE NOCASE"
             FileSort.ADDED -> "added_at"
             FileSort.SIZE -> "size_bytes"
+            FileSort.SHOWN -> "shown_at"
         }
         val direction = if (query.descending) "DESC" else "ASC"
         arguments += query.limit.toLong()
         // Joins happen after the limit, so their cost does not grow with the library.
         sql = """
             SELECT f.id, f.name, f.folder_id, f.favorite, v.id, v.name, v.mime_type, v.sha256, v.size_bytes,
-                v.modified_at, v.created_at, v.device_id, v.taken_at, v.width, v.height, v.duration_ms, v.parents, f.conflict,
+                v.modified_at, v.created_at, v.device_id, v.taken_at, v.width, v.height, v.duration_ms, v.parents, v.sealed,
+                f.conflict,
                 EXISTS (
                     SELECT 1 FROM remote_objects o
                     WHERE o.account_id = f.account_id AND o.sha256 = v.sha256 AND o.size_bytes = v.size_bytes
@@ -74,7 +79,7 @@ internal class FileListQuery(
                 )
             FROM (
                 SELECT f.account_id, f.id, f.name, f.folder_id, f.favorite, f.current_version_id, f.added_at,
-                    f.size_bytes, f.conflict
+                    f.size_bytes, f.conflict, f.shown_at
                 FROM files f WHERE ${conditions.joinToString(" AND ")}
                 ORDER BY f.$column $direction, f.id LIMIT ?
             ) f
@@ -106,10 +111,10 @@ internal class FileListQuery(
                 version = fileVersion(
                     c.getString(4)!!, id, c.getString(5)!!, c.getString(6)!!, c.getString(7)!!, c.getLong(8)!!,
                     c.getLong(9), c.getLong(10)!!, c.getString(11)!!, c.getLong(12), c.getLong(13), c.getLong(14),
-                    c.getLong(15), c.getString(16)!!,
+                    c.getLong(15), c.getString(16)!!, c.getString(17),
                 ),
-                isAvailable = c.getLong(18) == 1L,
-                hasConflict = c.getLong(17) == 1L,
+                isAvailable = c.getLong(19) == 1L,
+                hasConflict = c.getLong(18) == 1L,
             )
         }
     }

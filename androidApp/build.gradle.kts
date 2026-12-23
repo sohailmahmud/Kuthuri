@@ -59,6 +59,7 @@ kotlin {
 dependencies {
     implementation(projects.core.database)
     implementation(projects.features.transfers)
+    implementation(projects.features.vault)
     implementation(projects.integrations.telegram.android)
     implementation(libs.coroutines.android)
     implementation(libs.koin.android)

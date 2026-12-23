@@ -170,7 +170,7 @@ private fun Item(
 }
 
 @Composable
-private fun PlaceholderIcon(@DrawableRes icon: Int) {
+fun PlaceholderIcon(@DrawableRes icon: Int) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }

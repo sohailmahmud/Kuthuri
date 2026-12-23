@@ -1,0 +1,40 @@
+CREATE TABLE transfer_days (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    -- Days since 1970, UTC.
+    day INTEGER NOT NULL,
+    uploads INTEGER NOT NULL DEFAULT 0,
+    upload_bytes INTEGER NOT NULL DEFAULT 0,
+    downloads INTEGER NOT NULL DEFAULT 0,
+    download_bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, day)
+);
+
+insertDay:
+INSERT OR IGNORE INTO transfer_days(account_id, day) VALUES (?, ?);
+
+addToDay:
+UPDATE transfer_days SET uploads = uploads + ?, upload_bytes = upload_bytes + ?, downloads = downloads + ?,
+    download_bytes = download_bytes + ? WHERE account_id = ? AND day = ?;
+
+selectDays:
+SELECT * FROM transfer_days WHERE account_id = ? ORDER BY day DESC LIMIT 400;
+
+countByCategory:
+SELECT category, trash_root IS NOT NULL AS in_trash, count(*) AS amount, coalesce(sum(size_bytes), 0) AS bytes
+FROM files WHERE account_id = ? AND purging = 0 GROUP BY 1, 2;
+
+countOldVersions:
+SELECT count(*) AS amount, coalesce(sum(v.size_bytes), 0) AS bytes FROM file_versions v
+JOIN files f ON f.account_id = v.account_id AND f.id = v.file_id
+WHERE v.account_id = ? AND f.current_version_id != v.id;
+
+countRemote:
+SELECT count(*) AS amount, coalesce(sum(size_bytes), 0) AS bytes FROM remote_objects
+WHERE account_id = ? AND status = 'AVAILABLE';
+
+countDuplicates:
+SELECT CAST(coalesce(sum(amount - 1), 0) AS INTEGER) AS amount,
+    CAST(coalesce(sum((amount - 1) * size_bytes), 0) AS INTEGER) AS bytes FROM (
+    SELECT count(*) AS amount, max(size_bytes) AS size_bytes FROM file_versions WHERE account_id = ?
+    GROUP BY sha256 HAVING count(*) > 1
+);

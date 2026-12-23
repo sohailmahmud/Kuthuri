@@ -68,17 +68,22 @@ sealed interface FileScope {
     /** Items the user put in the trash, not the contents of trashed folders. */
     data object Trash : FileScope
 
+    /** Vault files, which appear nowhere else. */
+    data object Vault : FileScope
+
     /** One file, wherever it is. */
     data class Only(val fileId: FileId) : FileScope
 }
 
-enum class FileSort { NAME, ADDED, SIZE }
+enum class FileSort { NAME, ADDED, SIZE, SHOWN }
 
 data class FileQuery(
     val scope: FileScope,
     /** Each word must appear in the file's name or tags, anywhere and in any order. */
     val text: String = "",
     val category: FileCategory? = null,
+    /** Photos and videos. */
+    val mediaOnly: Boolean = false,
     val favoritesOnly: Boolean = false,
     val conflictsOnly: Boolean = false,
     val tagId: TagId? = null,

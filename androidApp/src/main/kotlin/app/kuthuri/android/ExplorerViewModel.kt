@@ -3,8 +3,6 @@ package app.kuthuri.android
 import android.app.Application
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
@@ -41,10 +39,8 @@ import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
 import app.kuthuri.transfers.UploadSource
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.time.Clock
-import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -65,7 +61,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Path
-import okio.source
 
 enum class Tab { FILES, FAVORITES, TRASH, TRANSFERS }
 
@@ -124,6 +119,7 @@ class ExplorerViewModel(
     private val previews: PreviewStore,
     private val sync: SyncEngine,
     private val journal: SyncJournal,
+    private val documents: DocumentReader,
 ) : ViewModel() {
     private val preferences = app.getSharedPreferences("explorer", Context.MODE_PRIVATE)
     private val account: Account? get() = (coordinator.status.value as? StorageStatus.Ready)?.account
@@ -308,7 +304,7 @@ class ExplorerViewModel(
         val account = account ?: return
         viewModelScope.launch {
             for (uri in uris) {
-                val source = describe(uri)
+                val source = documents.describe(uri)
                 try {
                     enqueue(account, source)
                     TransferWorker.enqueue(app)
@@ -325,25 +321,6 @@ class ExplorerViewModel(
 
     private suspend fun reportUnreadable(name: String) =
         messageQueue.send(app.getString(R.string.add_failed, name, app.getString(R.string.unreadable_file)))
-
-    private suspend fun describe(uri: Uri): UploadSource = withContext(Dispatchers.IO) {
-        var name: String? = null
-        var modified: Long? = null
-        // No projection: providers may reject columns they do not know.
-        app.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = cursor.getString(it) }
-                cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                    .takeIf { it >= 0 && !cursor.isNull(it) }?.let { modified = cursor.getLong(it) }
-            }
-        }
-        UploadSource(
-            name = name ?: uri.lastPathSegment ?: "file",
-            mimeType = app.contentResolver.getType(uri) ?: "application/octet-stream",
-            modifiedAt = modified?.takeIf { it > 0 }?.let(Instant::fromEpochMilliseconds),
-            open = { app.contentResolver.openInputStream(uri)?.source() ?: throw FileNotFoundException() },
-        )
-    }
 
     /** Stores a chosen document as the newest version of [file]. */
     fun addVersion(file: FileEntry, uri: Uri) = store(listOf(uri)) { account, source ->

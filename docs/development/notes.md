@@ -45,11 +45,19 @@
 - **Photo permissions are asked for only when choosing photo folders.** Other folders are opened one by one with the
   system's picker, which does not offer the storage's top level or the Download folder. Cloud folders that do not
   report file sizes are not backed up; nor are empty files.
+- **The vault is a place of its own.** Its files have no folders, tags or versions, because those would be readable in the
+  journal. Moving a library file into it is not offered: the readable copy would already have been in the channel.
+- **The vault's key never changes.** Changing the password only makes a new encrypted copy of it, so files need not be
+  uploaded again. The storage format says what that means for an old password.
+- **Setting up a vault needs a connection,** so that two devices do not create different ones.
+- **A file opened in another app is decrypted to a temporary file.** It is removed when the vault locks, which is a
+  minute after the app leaves the screen, and when the app starts. Images are shown without writing them anywhere.
 
 ## Open before release
 
 - **Journal encryption.** The blueprint asks for an encrypted journal. A second device could only read one with a key
-  the user carries over, which is the recovery key of the security phase. Until then folder and tag names are as
+  the user carries over, which is the recovery key of the security phase. The vault now has such a key, but not every user
+  has a vault. Until then folder and tag names are as
   readable to Telegram as file names already were.
 - **Old snapshots stay in the channel.** They are small, but nothing removes them.
 - **Version retention.** The blueprint lists it under backup. Every version is kept until the file is deleted for good.

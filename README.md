@@ -6,7 +6,7 @@ server. Shared logic is Kotlin Multiplatform so that iOS can follow.
 **Status:** The storage engine (sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on
 another device), file management (folders, move and copy, search, filters, previews, favorites, tags, trash),
 synchronization between devices with version history and conflict handling, and automatic backup of photo folders and
-chosen folders.
+chosen folders. An encrypted vault hides chosen files from Telegram; everything else in the channel is not encrypted.
 
 ## Build
 
@@ -29,7 +29,7 @@ Needs JDK 21 and Android SDK platforms 37.0 and 37.1.
 ## Test
 
 ```bash
-./gradlew :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
+./gradlew :core:security:jvmTest :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :features:vault:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
 ```
 
 These need no device or account. `NativeTdlibTest` is skipped unless given a desktop build of TDLib, and
@@ -38,7 +38,7 @@ These need no device or account. `NativeTdlibTest` is skipped unless given a des
 Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 
 ```bash
-./gradlew -Pkuthuri.ios=true :features:transfers:compileKotlinIosArm64 :core:database:compileKotlinIosArm64
+./gradlew -Pkuthuri.ios=true :features:vault:compileKotlinIosArm64 :core:database:compileKotlinIosArm64
 ```
 
 ## Modules
@@ -48,7 +48,9 @@ Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 | `core/domain` | Entities and repository contracts |
 | `core/storage` | Storage provider contract, manifest format, hashing |
 | `core/database` | SQLDelight index, folders and tags, transfer queue, backup state, migrations |
+| `core/security` | Encryption of files and keys for the vault |
 | `features/transfers` | Transfer engine, backup, synchronization, previews, connection to storage |
+| `features/vault` | The vault: setup, unlocking, adding and reading files |
 | `integrations/telegram/android` | TDLib session and storage provider |
 | `androidApp` | Compose UI, WorkManager, Keystore |
 

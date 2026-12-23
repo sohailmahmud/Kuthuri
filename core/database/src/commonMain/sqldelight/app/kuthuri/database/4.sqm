@@ -1,0 +1,25 @@
+-- Adds the vault, the photo timeline and statistics.
+
+ALTER TABLE file_versions ADD COLUMN sealed TEXT;
+ALTER TABLE transfer_jobs ADD COLUMN sealed TEXT;
+ALTER TABLE files ADD COLUMN shown_at INTEGER NOT NULL DEFAULT 0;
+
+UPDATE files SET shown_at = coalesce((
+    SELECT coalesce(v.taken_at, v.modified_at, v.created_at) FROM file_versions v
+    WHERE v.account_id = files.account_id AND v.id = files.current_version_id
+), 0);
+
+CREATE INDEX files_on_timeline ON files(account_id, shown_at) WHERE category IN ('IMAGE', 'VIDEO');
+CREATE INDEX files_sealed ON files(account_id, added_at) WHERE category = 'SEALED';
+CREATE INDEX sync_state_vaults ON sync_state(account_id, entity_id) WHERE property = 'k.password';
+
+CREATE TABLE transfer_days (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    -- Days since 1970, UTC.
+    day INTEGER NOT NULL,
+    uploads INTEGER NOT NULL DEFAULT 0,
+    upload_bytes INTEGER NOT NULL DEFAULT 0,
+    downloads INTEGER NOT NULL DEFAULT 0,
+    download_bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, day)
+);

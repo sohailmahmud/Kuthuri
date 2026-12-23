@@ -24,6 +24,9 @@ internal object Property {
     /** Deleted for good. Never undone. */
     const val FOLDER_DELETED = "d.deleted"
     const val DEVICE_NAME = "v.name"
+    /** The vault's key, encrypted under the password and under the recovery key. */
+    const val VAULT_PASSWORD = "k.password"
+    const val VAULT_RECOVERY = "k.recovery"
     const val YES = "1"
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -57,6 +58,7 @@ import app.kuthuri.transfers.SourceUnavailableException
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
 import app.kuthuri.transfers.TransferEngine
+import app.kuthuri.vault.VaultManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
@@ -64,6 +66,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +124,7 @@ class AppTest {
                 module {
                     single<AuthGateway> { auth }
                     single<StorageProvider> { provider }
+                    viewModel { VaultViewModel(app, get(), get(), get(), get()).also { vaultViewModel = it } }
                     viewModel { BackupViewModel(app, get(), get(), get()).also { lastBackupViewModel = it } }
                 },
             )
@@ -358,6 +362,54 @@ class AppTest {
     }
 
     @Test
+    fun keepsAPhotoInTheVault() {
+        val (viewModel, drain) = openExplorer()
+        scope.launch { viewModel.jobs.collect {} }
+        clickIcon(R.string.more)
+        click(R.string.vault)
+        waitForText(app.getString(R.string.create_vault))
+        typeInto(R.string.vault_password, "correct horse")
+        typeInto(R.string.repeat_password, "correct horse")
+        screenshot("vault-create")
+        click(R.string.create_vault)
+        waitForText(app.getString(R.string.keep_recovery_key))
+        screenshot("vault-recovery-key")
+        click(R.string.recovery_key_kept)
+        click(R.string.ok)
+        waitForText(app.getString(R.string.empty_vault))
+
+        val photo = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2F7F6B.toInt()) }
+        File(app.cacheDir, "id card.jpg").outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        val uri = Uri.parse("content://test/id card.jpg")
+        types[uri] = "image/jpeg"
+        vaultViewModel!!.add(listOf(uri))
+        waitForJobs(viewModel, 1)
+        drain()
+        waitForText("id card.jpg")
+        assertTrue(viewModel.listing.value!!.files.isEmpty())
+        compose.onNodeWithText("id card.jpg").performClick()
+        waitForJobs(viewModel, 2)
+        drain()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasContentDescription("id card.jpg")).fetchSemanticsNodes().isNotEmpty()
+        }
+        screenshot("vault-photo")
+
+        val vault = KoinPlatform.getKoin().get<VaultManager>()
+        runBlocking { vault.lock() }
+        waitForText(app.getString(R.string.vault_is_locked))
+        compose.onNodeWithText("id card.jpg").assertDoesNotExist()
+        typeInto(R.string.vault_password, "wrong password")
+        click(R.string.unlock_vault)
+        waitForText(app.getString(R.string.wrong_password))
+        screenshot("vault-locked")
+        typeInto(R.string.vault_password, "correct horse")
+        click(R.string.unlock_vault)
+        waitForText("id card.jpg")
+        screenshot("vault")
+    }
+
+    @Test
     fun backsUpPhotosAndAFolder() {
         openExplorer()
         shadowOf(app).grantPermissions(*photoPermissions)
@@ -496,6 +548,7 @@ class AppTest {
     }
 
     private companion object {
+        var vaultViewModel: VaultViewModel? = null
         var lastBackupViewModel: BackupViewModel? = null
         val types = mutableMapOf<Uri, String>()
     }

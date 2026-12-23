@@ -39,6 +39,7 @@ and 4096 for the others.
 | `c`, `m` | Created and (optional) modified time, UTC epoch milliseconds |
 | `x`, `w`, `y`, `l` | Optional: time taken, width, height, and duration in milliseconds |
 | `p` | Optional: the versions this one was made from |
+| `z` | Only for files in the vault: their sealed details, see below |
 
 A tombstone has only `v`, `k`, `f`, `d`, `c`, and in `r` a list of at most 90 version ids. Longer lists take several. Location data found in photos is never put in a manifest, though the
 photo itself is stored unchanged.
@@ -73,6 +74,7 @@ device it covers. A change has an entity UUID `e`, property `p`, value `v` (empt
 | `f.tag.` + lower-cased tag | The tag as written |
 | `d.parent`, `d.name`, `d.trash`, `d.deleted` | The same for a folder. `d.deleted` is for good |
 | `v.name` | A device's name |
+| `k.password`, `k.recovery` | The vault's key, encrypted. The entity is the vault's id |
 
 For each entity and property the highest stamp wins, then the highest device id. A stamp is the time in milliseconds,
 moved forward if needed to exceed every stamp its author has seen, so wrong clocks cannot undo a later change.
@@ -86,10 +88,32 @@ number. A skipped number means an entry is missing: the reader then reads the wh
 the next snapshot repairs it. Each device publishes a snapshot after 100 entries without one. A snapshot is a single
 message, so it is stored either whole or not at all, and it is ignored unless its hash matches.
 
+## Vault
+
+A vault has a random 256-bit key. All encryption is AES-256-GCM with 12-byte nonces and 16-byte tags, and all derivation
+from the key is HKDF-SHA-256. Binary values in text are unpadded URL-safe Base64.
+
+| Value | Layout |
+|---|---|
+| `k.password` | Version `1`, Argon2id memory in KiB, passes and lanes (4 bytes each), 16-byte salt, nonce, encrypted key |
+| `k.recovery` | Version `1`, nonce, encrypted key. The wrapping key is derived from the 160-bit recovery key |
+| `z` | Vault id (16 bytes), nonce, then encrypted JSON: name `n`, type `t`, modified time `m`, the file's salt `s` |
+
+The document is `KVF1`, a 32-byte salt from which the file's own key is derived, and the content in chunks of 64 KiB,
+each with a tag. A chunk's nonce is 7 zero bytes, its number in 4 bytes, and 1 for the last chunk or else 0. The header is
+authenticated with every chunk. Chunks therefore cannot be reordered, dropped, or moved between files.
+
+The manifest of such a file has an empty name, the type `application/octet-stream`, no modified time and no preview.
+`h` and `s` are those of the encrypted document. If two devices create a vault at the same moment, the lower id is used.
+
 ## Privacy
 
-Content, manifests and the journal are **not encrypted** by the app in this version. Telegram can read them. Encrypted manifests
-and the encrypted vault are later phases.
+Content, manifests and the journal are **not encrypted** by the app, except for files in the vault. Telegram can read
+them. Of files in the vault Telegram sees their number, sizes and when they were added.
+
+Changing the vault's password does not change its key. The entry with the old copy stays in the channel's history, so
+someone who has both that copy and the old password can still open the vault. Anyone with access to the channel can try to
+guess the password on their own hardware, which is why its strength matters.
 
 ## Limits
 

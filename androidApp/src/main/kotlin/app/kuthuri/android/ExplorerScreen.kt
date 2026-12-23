@@ -55,7 +55,7 @@ import app.kuthuri.domain.Tag
 import org.koin.androidx.compose.koinViewModel
 
 /** A question or form shown over the explorer. */
-private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
+private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, VAULT, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
 
 @Composable
 fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
@@ -66,7 +66,11 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     val overview by viewModel.overview.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var prompt by rememberSaveable { mutableStateOf<Prompt?>(null) }
-    if (prompt == Prompt.BACKUP) return BackupScreen({ prompt = null })
+    when (prompt) {
+        Prompt.BACKUP -> return BackupScreen({ prompt = null })
+        Prompt.VAULT -> return VaultScreen({ prompt = null })
+        else -> Unit
+    }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.add(it) }
 
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
@@ -166,7 +170,7 @@ private fun Prompts(
         }
         Prompt.TAG -> NameDialog(R.string.add_tag, "", onDone) { viewModel.addTag(files, it) }
         Prompt.SYNC -> SyncSheet(viewModel, onDone)
-        Prompt.BACKUP -> Unit // Fills the screen instead.
+        Prompt.BACKUP, Prompt.VAULT -> Unit // Fills the screen instead.
         Prompt.DELETE_SELECTED -> DeleteDialog(onDone) { viewModel.deleteForever(state.selection) }
         Prompt.EMPTY_TRASH -> DeleteDialog(onDone) { viewModel.deleteForever(null) }
         Prompt.SIGN_OUT -> ConfirmDialog(
@@ -186,7 +190,7 @@ private fun BarButton(@DrawableRes icon: Int, @StringRes label: Int, onClick: ()
 
 /** A button that opens a menu. Choosing an entry closes it. */
 @Composable
-private fun Menu(entries: List<Pair<Int, () -> Unit>>) {
+fun Menu(entries: List<Pair<Int, () -> Unit>>) {
     var open by remember { mutableStateOf(false) }
     Box {
         BarButton(R.drawable.ic_more, R.string.more) { open = true }
@@ -224,6 +228,7 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
                             R.string.sort_name to { viewModel.setSort(FileSort.NAME) },
                             R.string.sort_added to { viewModel.setSort(FileSort.ADDED) },
                             R.string.sort_size to { viewModel.setSort(FileSort.SIZE) },
+                            R.string.vault to { ask(Prompt.VAULT) },
                             R.string.backup to { ask(Prompt.BACKUP) },
                             R.string.sync to { ask(Prompt.SYNC) },
                             R.string.check_storage to viewModel::checkStorage,

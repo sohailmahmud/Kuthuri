@@ -7,7 +7,9 @@ import app.kuthuri.database.KuthuriDatabase
 import app.kuthuri.database.SqlBackupStore
 import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
+import app.kuthuri.database.SqlStatisticsStore
 import app.kuthuri.database.SqlSyncJournal
+import app.kuthuri.database.SqlVaultStore
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.BackupProfile
 import app.kuthuri.domain.FileEntry
@@ -90,6 +92,8 @@ internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "te
         provider, store, store, sync, previews, inspector, fs, "/staging".toPath(), "/restored".toPath(), name, clock, dispatcher,
     )
 
+    val vaults = SqlVaultStore(db, dispatcher, clock)
+    val statistics = SqlStatisticsStore(db, dispatcher)
     val backups = SqlBackupStore(db, dispatcher)
 
     /** Source folders of this device: file paths, relative to the source, and their content. */

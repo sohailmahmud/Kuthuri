@@ -50,6 +50,8 @@ fun TransferList(viewModel: ExplorerViewModel) {
     if (current.isEmpty()) return EmptyMessage(R.string.empty_transfers)
     LazyColumn {
         items(current, key = { it.id.value }) { job ->
+            // Its details are only readable in the vault.
+            val isSealed = job.version.sealed != null
             ListItem(
                 supportingContent = {
                     val failed = job.state == TransferState.FAILED
@@ -62,7 +64,7 @@ fun TransferList(viewModel: ExplorerViewModel) {
                             TextButton({ viewModel.cancel(job.id) }) { Text(stringResource(R.string.cancel)) }
                         TransferState.FAILED ->
                             TextButton({ viewModel.retry(job.id) }) { Text(stringResource(R.string.retry)) }
-                        TransferState.COMPLETED -> if (job.direction == TransferDirection.RESTORE) {
+                        TransferState.COMPLETED -> if (job.direction == TransferDirection.RESTORE && !isSealed) {
                             Row {
                                 TextButton({ open(job) }) { Text(stringResource(R.string.open)) }
                                 TextButton({
@@ -75,7 +77,7 @@ fun TransferList(viewModel: ExplorerViewModel) {
                     }
                 },
             ) {
-                Text(job.version.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(if (isSealed) stringResource(R.string.vault_file) else job.version.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
         }
     }

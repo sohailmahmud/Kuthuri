@@ -47,7 +47,12 @@ data class FileVersion(
     val media: MediaInfo? = null,
     /** The versions this one was made from, as known on the device that made it. Empty for a file's first version. */
     val parents: List<VersionId> = emptyList(),
-)
+    /** For a vault file, its real name and other details, encrypted. The content is encrypted too, and [name] is empty. */
+    val sealed: String? = null,
+) {
+    /** When a photo was taken, or the best guess at that. */
+    val shownAt: Instant get() = media?.takenAt ?: modifiedAt ?: createdAt
+}
 
 /** The versions nothing newer was made from. More than one means that devices changed the file independently. */
 fun List<FileVersion>.heads(): List<FileVersion> {

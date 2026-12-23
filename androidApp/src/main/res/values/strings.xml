@@ -200,4 +200,44 @@
     <string name="change_access">Change access</string>
     <string name="source_no_access">Access was refused</string>
     <string name="source_missing">The folder is not there</string>
+
+    <string name="vault">Vault</string>
+    <string name="vault_file">Vault file</string>
+    <string name="vault_explanation">Files in the vault are encrypted on this device before they are sent. Telegram cannot read them or see their names. It still sees how many there are, their approximate sizes and when they were added.\n\nOnly your password or recovery key can open the vault. If you lose both, nobody can get the files back.</string>
+    <string name="create_vault">Create vault</string>
+    <string name="unlock_vault">Unlock vault</string>
+    <string name="lock_vault">Lock now</string>
+    <string name="vault_password">Password</string>
+    <string name="repeat_password">Repeat password</string>
+    <string name="password_advice">At least %1$d characters. Several unrelated words are easier to remember and harder to guess.</string>
+    <string name="wrong_password">That password is not right</string>
+    <string name="change_password">Change password</string>
+    <string name="password_changed">Password changed</string>
+    <string name="choose_new_password">Choose a new password for the vault.</string>
+    <string name="vault_is_locked">The vault is locked.</string>
+    <string name="recovery_key">Recovery key</string>
+    <string name="recovery_explanation">Enter the recovery key you kept when the vault was created.</string>
+    <string name="use_recovery_key">Forgot password</string>
+    <string name="use_password">Use password</string>
+    <string name="wrong_recovery_key">That recovery key is not right</string>
+    <string name="keep_recovery_key">Write this down and keep it somewhere safe, away from this device. It opens the vault if you forget the password, and it is not shown again.</string>
+    <string name="recovery_key_kept">I have kept it safe</string>
+    <string name="new_recovery_key">New recovery key</string>
+    <string name="use_biometrics">Use fingerprint or face</string>
+    <string name="biometrics_enable">Unlock with fingerprint or face</string>
+    <string name="biometrics_disable">Stop using fingerprint or face</string>
+    <string name="biometrics_on">You can now unlock the vault with your fingerprint or face</string>
+    <string name="biometrics_reset">Fingerprints or faces on this device have changed. Use your password.</string>
+    <string name="empty_vault">Files you add here are encrypted before they are sent.</string>
+    <string name="vault_added">Encrypted, and waiting to be sent. The originals are still on this device.</string>
+    <string name="vault_exists">There is already a vault. Unlock it with its password.</string>
+    <string name="vault_damaged">This file is damaged or was changed, so it was not opened</string>
+    <string name="vault_locked_meanwhile">The vault was locked in the meantime</string>
+    <plurals name="vault_unreadable">
+        <item quantity="one">%1$d file is damaged or belongs to another vault</item>
+        <item quantity="other">%1$d files are damaged or belong to another vault</item>
+    </plurals>
+    <string name="open_elsewhere">Open in another app</string>
+    <string name="leaving_vault">A saved copy is not encrypted. An app you open the file in can keep a copy too.</string>
+    <string name="delete_vault_file_explanation">This also deletes it from your Telegram account. It cannot be undone.</string>
 </resources>

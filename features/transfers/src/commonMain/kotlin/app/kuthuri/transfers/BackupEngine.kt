@@ -179,7 +179,7 @@ class BackupEngine(
             }
             val replaces = found.item?.fileId?.let { library.findFile(account.id, it) }
             val stored = found.item?.versionId?.let { index.findVersion(account.id, it) }
-            val source = UploadSource(file.name, file.mimeType, file.modifiedAt, file.open)
+            val source = UploadSource(file.name, file.mimeType, file.modifiedAt, open = file.open)
             return try {
                 val folder = if (replaces == null) folder(found.source, file.folders) else null
                 transfers.enqueueUpload(account.id, source, folder, replaces, BackupUpload(found.id, stored))

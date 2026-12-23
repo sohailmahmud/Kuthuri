@@ -8,6 +8,7 @@ import app.kuthuri.database.SqlBackupStore
 import app.kuthuri.database.SqlFileLibrary
 import app.kuthuri.database.SqlIndexStore
 import app.kuthuri.database.SqlSyncJournal
+import app.kuthuri.database.SqlVaultStore
 import app.kuthuri.database.openAndroidDriver
 import app.kuthuri.domain.Account
 import app.kuthuri.domain.AuthGateway
@@ -16,18 +17,22 @@ import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileLibrary
 import app.kuthuri.domain.SyncJournal
 import app.kuthuri.domain.TransferStore
+import app.kuthuri.domain.VaultStore
+import app.kuthuri.security.JvmCrypto
+import app.kuthuri.security.VaultCrypto
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.telegram.TelegramConfig
 import app.kuthuri.telegram.TelegramSession
 import app.kuthuri.telegram.TelegramStorageProvider
+import app.kuthuri.transfers.BackupEngine
 import app.kuthuri.transfers.MediaInspector
 import app.kuthuri.transfers.PreviewStore
-import app.kuthuri.transfers.BackupEngine
 import app.kuthuri.transfers.SourceScanner
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
+import app.kuthuri.vault.VaultManager
 import java.util.Locale
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -66,6 +71,8 @@ class KuthuriApp : Application() {
             androidContext(this@KuthuriApp)
             modules(appModule)
         }
+        // Left over if the app was killed while another one showed a file from the vault.
+        scope.launch { get<VaultManager>().wipeTemporaryFiles() }
         if (!hasTelegramCredentials) return
         get<TelegramSession>().start(scope)
         val coordinator = get<StorageCoordinator>()
@@ -151,8 +158,20 @@ internal val appModule = module {
     single { DeviceScanner(androidContext()) } binds arrayOf(SourceScanner::class)
     single { BackupEngine(get(), get(), get(), get(), get(), get(), get(), deviceName(), get()) }
     viewModel { BackupViewModel(androidContext() as Application, get(), get(), get()) }
+    single { DocumentReader(androidContext()) }
+    single<VaultStore> { SqlVaultStore(get(), Dispatchers.IO, get()) }
+    single {
+        val files = androidContext().noBackupFilesDir.toOkioPath()
+        VaultManager(
+            VaultCrypto(JvmCrypto), get(), get(), get(), get(), get(), FileSystem.SYSTEM, files / "vault-previews",
+            files / "vault-open", Dispatchers.IO, Dispatchers.Default,
+        )
+    }
+    single { BiometricUnlock(androidContext()) }
+    single { VaultAutoLock(get(), CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
+    viewModel { VaultViewModel(androidContext() as Application, get(), get(), get(), get()) }
     viewModel { SignInViewModel(get()) }
-    viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }
 
 private fun deviceName() = "${Build.MANUFACTURER} ${Build.MODEL}"

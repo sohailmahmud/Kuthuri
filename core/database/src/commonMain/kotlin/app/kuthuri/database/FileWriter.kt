@@ -20,7 +20,8 @@ internal class FileWriter(db: KuthuriDatabase, private val state: SyncedState) {
 
     /** Adds a version made on this device. A new file goes in [folderId], or the top level if that folder is gone. */
     fun insertLocal(accountId: AccountId, v: FileVersion, folderId: FolderId?, now: Instant) {
-        if (!index.fileExists(accountId.value, v.fileId.value).executeAsOne()) {
+        // A vault file has no place or name that others may see.
+        if (v.sealed == null && !index.fileExists(accountId.value, v.fileId.value).executeAsOne()) {
             val folder = folderId?.takeIf { state.isLiveFolder(accountId, it) }
             val name = availableName(accountId, folder, v.name, v.fileId)
             state.set(accountId, v.fileId.value, Property.FILE_FOLDER, folder?.value.orEmpty(), now)
@@ -35,25 +36,28 @@ internal class FileWriter(db: KuthuriDatabase, private val state: SyncedState) {
      */
     fun insert(accountId: AccountId, v: FileVersion) {
         val account = accountId.value
-        val category = FileCategory.of(v.mimeType).name
+        val category = category(v)
+        val shown = v.shownAt.toEpochMilliseconds()
         val created = v.createdAt.toEpochMilliseconds()
         val isNewFile = !index.fileExists(account, v.fileId.value).executeAsOne()
-        if (isNewFile) index.insertFile(v.fileId.value, account, v.id.value, category, v.sizeBytes, created)
+        if (isNewFile) index.insertFile(v.fileId.value, account, v.id.value, category, v.sizeBytes, created, shown)
         val inserted = index.insertVersion(
             v.id.value, account, v.fileId.value, v.name, v.mimeType, v.hash.hex, v.sizeBytes,
             v.modifiedAt?.toEpochMilliseconds(), created, v.deviceId.value,
             v.media?.takenAt?.toEpochMilliseconds(), v.media?.width?.toLong(), v.media?.height?.toLong(),
-            v.media?.duration?.inWholeMilliseconds, v.parents.joinToString(",") { it.value },
+            v.media?.duration?.inWholeMilliseconds, v.parents.joinToString(",") { it.value }, v.sealed,
         ).value > 0
         if (!inserted) return
         if (!isNewFile) {
-            index.updateCurrentVersion(v.id.value, category, v.sizeBytes, created, account, v.fileId.value)
+            index.updateCurrentVersion(v.id.value, category, v.sizeBytes, created, shown, account, v.fileId.value)
             // The user had not seen this version when asking to delete the file for good. It stays in the trash.
             library.setPurging(0, account, v.fileId.value)
         }
         if (!isNewFile || v.parents.isNotEmpty()) refreshConflict(accountId, v.fileId)
         state.projectFile(accountId, v.fileId)
     }
+
+    private fun category(v: FileVersion) = if (v.sealed != null) SEALED else FileCategory.of(v.mimeType).name
 
     fun versions(accountId: AccountId, fileId: FileId): List<FileVersion> =
         index.selectVersionsOfFile(accountId.value, fileId.value).executeAsList().map { it.toDomain() }
@@ -72,8 +76,8 @@ internal class FileWriter(db: KuthuriDatabase, private val state: SyncedState) {
         gone.forEach { index.deleteVersion(accountId.value, fileId.value, it.id.value) }
         val newest = left.first()
         index.setCurrentVersion(
-            newest.id.value, FileCategory.of(newest.mimeType).name, newest.sizeBytes,
-            newest.createdAt.toEpochMilliseconds(), accountId.value, fileId.value,
+            newest.id.value, category(newest), newest.sizeBytes, newest.createdAt.toEpochMilliseconds(),
+            newest.shownAt.toEpochMilliseconds(), accountId.value, fileId.value,
         )
         refreshConflict(accountId, fileId)
         state.projectFile(accountId, fileId)
@@ -114,19 +118,23 @@ internal class FileWriter(db: KuthuriDatabase, private val state: SyncedState) {
     }
 }
 
+/** The category of vault files. Not a [FileCategory], because what they hold is unknown. */
+internal const val SEALED = "SEALED"
+
 internal fun fileVersion(
     id: String, fileId: String, name: String, mime: String, sha: String, size: Long, modified: Long?, created: Long,
     device: String, taken: Long?, width: Long?, height: Long?, duration: Long?, parents: String,
+    sealed: String?,
 ) = FileVersion(
     VersionId(id), FileId(fileId), name, mime, ContentHash(sha), size,
     modified?.let(Instant::fromEpochMilliseconds), Instant.fromEpochMilliseconds(created), DeviceId(device),
     MediaInfo(
         taken?.let(Instant::fromEpochMilliseconds), width?.toInt(), height?.toInt(), duration?.milliseconds,
     ).takeIf { it != MediaInfo() },
-    parents.split(',').filter { it.isNotEmpty() }.map(::VersionId),
+    parents.split(',').filter { it.isNotEmpty() }.map(::VersionId), sealed,
 )
 
 internal fun File_versions.toDomain() = fileVersion(
     id, file_id, name, mime_type, sha256, size_bytes, modified_at, created_at, device_id,
-    taken_at, width, height, duration_ms, parents,
+    taken_at, width, height, duration_ms, parents, sealed_,
 )

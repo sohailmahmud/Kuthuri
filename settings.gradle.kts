@@ -27,8 +27,10 @@ rootProject.name = "kuthuri"
 include(
     ":androidApp",
     ":core:domain",
+    ":core:security",
     ":core:storage",
     ":core:database",
     ":features:transfers",
+    ":features:vault",
     ":integrations:telegram:android",
 )
