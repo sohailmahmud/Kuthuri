@@ -46,3 +46,6 @@ spare account.
     which the first device needs from then on.
 26. **Vault locking:** leave the app for over a minute, and the vault is locked. It does not show in the list of recent
     apps. Turn on fingerprint unlocking and try it; then add a fingerprint to the phone, and the password is needed again.
+27. **Photos:** the timeline shows photos under the month they were taken. Scroll through several thousand without stutter.
+28. **Sharing:** select three photos and share them to another app, which receives all three.
+29. **Appearance:** choose dark while the phone is light. The clock and battery at the top stay readable.

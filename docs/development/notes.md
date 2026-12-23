@@ -52,6 +52,11 @@
 - **Setting up a vault needs a connection,** so that two devices do not create different ones.
 - **A file opened in another app is decrypted to a temporary file.** It is removed when the vault locks, which is a
   minute after the app leaves the screen, and when the app starts. Images are shown without writing them anywhere.
+- **Sharing sends copies.** A file is downloaded and handed to another app. Links with an expiry, a password, a download
+  limit or revocation need a server that enforces them, and the project has none. The private channel cannot give access
+  to a single file.
+- **Statistics of transfers start with this version,** and count only this device. What is stored remotely is an estimate
+  from the local index.
 
 ## Open before release
 

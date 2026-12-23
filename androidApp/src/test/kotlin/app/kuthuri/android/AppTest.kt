@@ -3,6 +3,7 @@ package app.kuthuri.android
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Bitmap
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.exifinterface.media.ExifInterface
 import androidx.work.Configuration
 import androidx.work.NetworkType
 import androidx.work.WorkManager
@@ -359,6 +361,59 @@ class AppTest {
         waitFor { viewModel.details.value?.entry?.hasConflict == false }
         assertEquals("from here".length.toLong(), viewModel.details.value!!.entry.version.sizeBytes)
         assertEquals(4, runBlocking { index.versions(account.id, first.fileId) }.size)
+    }
+
+    @Test
+    fun showsPhotosByMonthSharesThemAndCountsStorage() {
+        val (viewModel, drain) = openExplorer()
+        scope.launch { viewModel.jobs.collect {} }
+        val times = listOf("2026:11:20 10:00:00", "2026:11:02 10:00:00", "2025:07:14 10:00:00")
+        times.forEachIndexed { i, time ->
+            val file = File(app.cacheDir, "p$i.jpg")
+            val picture = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)
+                .apply { eraseColor(listOf(0xFF2E7D6B, 0xFFB5651D, 0xFF3F51B5)[i].toInt()) }
+            file.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            ExifInterface(file).apply { setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, time) }.saveAttributes()
+            viewModel.addFile("p$i.jpg", file.readBytes(), "image/jpeg")
+        }
+        viewModel.addFile("notes.txt", "hello".toByteArray(), "text/plain")
+        waitForJobs(viewModel, 4)
+        drain()
+        waitForText("notes.txt")
+        click(R.string.photos)
+        waitForText("November 2026")
+        waitForText("July 2025")
+        compose.onNodeWithText("notes.txt").assertDoesNotExist()
+        compose.waitForIdle()
+        screenshot("photos")
+        compose.onAllNodes(hasText(app.getString(R.string.select)))[0].performClick()
+        waitForText(app.getString(R.string.selected_count, 2))
+        screenshot("photos-selected")
+        clickIcon(R.string.more)
+        click(R.string.share)
+        repeat(2) {
+            waitForJobs(viewModel, 5 + it)
+            drain()
+        }
+        var shared: Intent? = null
+        waitFor { shadowOf(app).nextStartedActivity?.let { shared = it } != null || shared != null }
+        @Suppress("DEPRECATION")
+        val send = shared!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_SEND_MULTIPLE to "image/jpeg", send.action to send.type)
+        assertEquals(2, send.clipData!!.itemCount)
+
+        clickIcon(R.string.more)
+        click(R.string.storage)
+        waitForText(app.getString(R.string.library_size))
+        screenshot("storage")
+        clickIcon(R.string.back)
+        clickIcon(R.string.more)
+        click(R.string.appearance)
+        click(R.string.theme_dark)
+        screenshot("appearance")
+        val koin = KoinPlatform.getKoin()
+        assertEquals(ThemeMode.DARK, koin.get<Appearance>().look.value.mode)
+        assertEquals(ThemeMode.DARK, Appearance(app).look.value.mode)
     }
 
     @Test

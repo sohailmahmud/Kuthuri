@@ -85,6 +85,7 @@ fun FileDetailsContent(details: FileDetails, viewModel: ExplorerViewModel) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (file.isAvailable) {
                 Button({ viewModel.download(version) }) { Text(stringResource(R.string.download)) }
+                TextButton({ viewModel.share(only) }) { Text(stringResource(R.string.share)) }
             } else {
                 Text(stringResource(R.string.unavailable), color = MaterialTheme.colorScheme.error)
             }

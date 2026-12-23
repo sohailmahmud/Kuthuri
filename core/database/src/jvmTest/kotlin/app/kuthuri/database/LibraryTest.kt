@@ -15,9 +15,11 @@ import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.LibraryException
 import app.kuthuri.domain.LibraryException.Reason
+import app.kuthuri.domain.MediaInfo
 import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteRef
 import app.kuthuri.domain.Selection
+import app.kuthuri.domain.Usage
 import app.kuthuri.domain.VersionId
 import java.io.File
 import java.util.Properties
@@ -221,6 +223,7 @@ class LibraryTest {
             val query = FileQuery(FileScope.In(null), "photo", FileCategory.IMAGE, limit = 9)
             val entry = runBlocking { upgraded.observeFiles(AccountId("acc"), query).first() }.single()
             assertEquals("Photo.JPG" to "v2", entry.name to entry.version.id.value)
+            assertEquals(2L, old.executeQuery(null, "SELECT shown_at FROM files", { it.next(); QueryResult.Value(it.getLong(0)) }, 0).value)
             old.close()
         } finally {
             file.delete()
@@ -282,6 +285,11 @@ class LibraryTest {
             assertTrue(time < limit, "$label took $time")
         }
         val top = FileScope.In(null)
+        check("timeline", 50.milliseconds, FileQuery(FileScope.Everywhere, mediaOnly = true, sort = FileSort.SHOWN, descending = true, limit = 200))
+        val statistics = SqlStatisticsStore(db, Dispatchers.Unconfined)
+        val time = measureTime { assertEquals(100_000, statistics.load(account).byCategory.values.sumOf { it.count }) }
+        println("statistics: $time")
+        assertTrue(time < 2_000.milliseconds)
         check("by name", 50.milliseconds, FileQuery(top, limit = 200))
         check("by date", 50.milliseconds, FileQuery(top, sort = FileSort.ADDED, descending = true, limit = 200))
         check("videos", 50.milliseconds, FileQuery(top, category = FileCategory.VIDEO, limit = 200))
@@ -290,6 +298,38 @@ class LibraryTest {
         check("same name", 50.milliseconds, FileQuery(FileScope.Everywhere, "img_9999", limit = 200))
         val plan = driver.executeQuery(null, "SELECT count(*) FROM files", { it.next(); QueryResult.Value(it.getLong(0)) }, 0)
         assertEquals(100_000, plan.value)
+    }
+
+    @Test
+    fun theTimelineUsesTheTimeAPhotoWasTaken() = test {
+        fun photo(name: String, taken: Long?, modified: Long?, added: Long) = version(name, mime = "image/jpeg", at = added).copy(
+            modifiedAt = modified?.let(Instant::fromEpochMilliseconds),
+            media = taken?.let { MediaInfo(takenAt = Instant.fromEpochMilliseconds(it)) },
+        )
+        add(photo("taken", 5, 90, 90), photo("modified", null, 7, 90), photo("added", null, null, 6), version("text", at = 8))
+        val query = FileQuery(FileScope.Everywhere, mediaOnly = true, sort = FileSort.SHOWN, descending = true, limit = 9)
+        assertEquals(listOf("modified", "added", "taken"), list(query).map { it.name })
+    }
+
+    @Test
+    fun vaultFilesAreOnlyInTheVaultAndCountedApart() = test {
+        val hidden = version("", size = 30, mime = "application/octet-stream").copy(sealed = "x")
+        val first = version("a.txt", size = 5)
+        add(hidden, first, version("copy.txt", size = 5), version("b.jpg", size = 7, mime = "image/jpeg"))
+        add(version("a.txt", size = 9, at = 1).copy(fileId = first.fileId, parents = listOf(first.id)))
+        val gone = add("gone.txt")
+        library.trash(account, Selection(setOf(gone)))
+        for (scope in listOf(FileScope.Everywhere, FileScope.In(null), FileScope.Trash)) {
+            assertTrue(list(FileQuery(scope, limit = 9)).none { it.id == hidden.fileId })
+        }
+        assertEquals(listOf(hidden.fileId), list(FileQuery(FileScope.Vault, limit = 9)).map { it.id })
+
+        val statistics = SqlStatisticsStore(db, Dispatchers.Unconfined).load(account)
+        assertEquals(mapOf(FileCategory.DOCUMENT to Usage(2, 14), FileCategory.IMAGE to Usage(1, 7)), statistics.byCategory)
+        assertEquals(Usage(1, 30), statistics.vault)
+        assertEquals(Usage(1, 1), statistics.trash)
+        assertEquals(Usage(1, 5), statistics.oldVersions)
+        assertEquals(Usage(1, 5), statistics.duplicates)
     }
 
     /** Files other devices named alike keep their names, so that every device shows the same ones. */

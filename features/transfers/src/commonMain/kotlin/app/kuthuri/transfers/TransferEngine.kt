@@ -46,9 +46,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
@@ -226,6 +227,25 @@ class TransferEngine(
             newJob(id, accountId, TransferDirection.RESTORE, version, (restoreDir / id / "content").toString(), clock.now()),
         )
         return JobId(id)
+    }
+
+    /**
+     * Waits until a version is in the local restore directory, and returns where. One that is there already is not
+     * downloaded again. [onQueued] has to see to it that [drain] is called.
+     */
+    suspend fun fetch(accountId: AccountId, version: FileVersion, onQueued: () -> Unit): TransferJob {
+        transfers.observeJobs(accountId).first().find {
+            it.direction == TransferDirection.RESTORE && it.state == TransferState.COMPLETED && it.version.id == version.id
+        }?.takeIf { withContext(io) { fileSystem.exists(it.localPath.toPath()) } }?.let { return it }
+        val id = enqueueRestore(accountId, version.id)
+        onQueued()
+        val job = transfers.observeJobs(accountId).map { jobs -> jobs.find { it.id == id } }.first { job ->
+            job == null || (job.state != TransferState.QUEUED && job.state != TransferState.RUNNING)
+        }
+        if (job?.state != TransferState.COMPLETED) {
+            throw StorageException.NotFound(job?.lastError ?: "The download was cancelled")
+        }
+        return job
     }
 
     suspend fun cancel(id: JobId) {

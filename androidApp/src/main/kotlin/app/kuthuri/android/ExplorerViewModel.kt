@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.Path
 
-enum class Tab { FILES, FAVORITES, TRASH, TRANSFERS }
+enum class Tab { FILES, PHOTOS, FAVORITES, TRASH, TRANSFERS }
 
 /** Items picked up in one folder, waiting to be put down in another. */
 data class Carried(val items: Selection, val isCopy: Boolean)
@@ -88,16 +88,17 @@ data class ExplorerState(
     fun toQuery() = FileQuery(
         scope = when {
             tab == Tab.TRASH -> FileScope.Trash
-            tab == Tab.FAVORITES || isFiltered -> FileScope.Everywhere
+            tab == Tab.FAVORITES || tab == Tab.PHOTOS || isFiltered -> FileScope.Everywhere
             else -> FileScope.In(folderId)
         },
         text = search.orEmpty(),
         category = category,
+        mediaOnly = tab == Tab.PHOTOS,
         favoritesOnly = tab == Tab.FAVORITES,
         tagId = tagId,
         conflictsOnly = conflictsOnly,
-        sort = sort,
-        descending = sort != FileSort.NAME,
+        sort = if (tab == Tab.PHOTOS) FileSort.SHOWN else sort,
+        descending = tab == Tab.PHOTOS || sort != FileSort.NAME,
         limit = limit,
     )
 
@@ -105,6 +106,8 @@ data class ExplorerState(
         const val PAGE = 200
     }
 }
+
+data class Shareable(val uris: List<Uri>, val type: String)
 
 data class Listing(val folders: List<Folder>, val files: List<FileEntry>)
 
@@ -120,6 +123,7 @@ class ExplorerViewModel(
     private val sync: SyncEngine,
     private val journal: SyncJournal,
     private val documents: DocumentReader,
+    appearance: Appearance,
 ) : ViewModel() {
     private val preferences = app.getSharedPreferences("explorer", Context.MODE_PRIVATE)
     private val account: Account? get() = (coordinator.status.value as? StorageStatus.Ready)?.account
@@ -128,6 +132,7 @@ class ExplorerViewModel(
 
     val state: StateFlow<ExplorerState> field = MutableStateFlow(
         ExplorerState(
+            tab = if (appearance.look.value.startWithPhotos) Tab.PHOTOS else Tab.FILES,
             sort = FileSort.entries.find { it.name == preferences.getString("sort", null) } ?: FileSort.NAME,
             grid = preferences.getBoolean("grid", false),
         ),
@@ -218,6 +223,11 @@ class ExplorerViewModel(
     fun showDetails(id: FileId?) = state.update { it.copy(detailsOf = id) }
 
     fun toggle(file: FileId) = state.update { it.copy(selection = it.selection.copy(files = it.selection.files.toggled(file))) }
+
+    fun select(files: Set<FileId>, selected: Boolean) = state.update {
+        val now = it.selection.files
+        it.copy(selection = it.selection.copy(files = if (selected) now + files else now - files))
+    }
 
     fun toggle(folder: FolderId) =
         state.update { it.copy(selection = it.selection.copy(folders = it.selection.folders.toggled(folder))) }
@@ -358,6 +368,36 @@ class ExplorerViewModel(
     /** A link that lets one chosen app read a restored file. */
     fun shareableUri(job: TransferJob): Uri =
         FileProvider.getUriForFile(app, "${app.packageName}.files", File(job.localPath), job.version.name)
+
+    /** Files ready to be handed to another app, until [shared] is called. */
+    val sharing: StateFlow<Shareable?> field = MutableStateFlow(null)
+
+    /**
+     * Downloads files, and then offers them to other apps. This sends copies: nobody gets access to the channel, and
+     * what was sent cannot be taken back.
+     */
+    fun share(ids: Set<FileId>) = act { account ->
+        val files = listing.value?.files.orEmpty().filter { it.id in ids }
+            .ifEmpty { listOfNotNull(details.value?.entry?.takeIf { it.id in ids }) }
+            .filter { it.isAvailable }
+        if (files.isEmpty()) return@act report(R.string.nothing_to_share)
+        clearSelection()
+        showDetails(null)
+        report(R.string.preparing_share)
+        val jobs = files.map { engine.fetch(account.id, it.version) { TransferWorker.enqueue(app) } }
+        val types = files.map { it.version.mimeType }.distinct()
+        val kinds = types.map { it.substringBefore('/') }.distinct()
+        sharing.value = Shareable(
+            files.zip(jobs) { file, job ->
+                FileProvider.getUriForFile(app, "${app.packageName}.files", File(job.localPath), file.name)
+            },
+            types.singleOrNull() ?: kinds.singleOrNull()?.let { "$it/*" } ?: "*/*",
+        )
+    }
+
+    fun shared() {
+        sharing.value = null
+    }
 
     fun export(id: JobId, target: Uri) = act {
         val job = transfers.find(id) ?: return@act

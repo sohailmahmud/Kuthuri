@@ -2,9 +2,11 @@ package app.kuthuri.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -70,11 +72,21 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun KuthuriTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+private fun ComponentActivity.KuthuriTheme(appearance: Appearance = koinInject(), content: @Composable () -> Unit) {
+    val look by appearance.look.collectAsStateWithLifecycle()
+    val dark = when (look.mode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    LaunchedEffect(dark) {
+        // Otherwise the clock and battery would follow the system's theme and could be unreadable.
+        val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+        enableEdgeToEdge(bars, bars)
+    }
     val context = LocalContext.current
     val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        look.wallpaperColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme()
         else -> lightColorScheme()

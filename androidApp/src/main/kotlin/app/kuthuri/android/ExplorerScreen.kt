@@ -1,5 +1,7 @@
 package app.kuthuri.android
 
+import android.content.ClipData
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +45,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,7 +58,7 @@ import app.kuthuri.domain.Tag
 import org.koin.androidx.compose.koinViewModel
 
 /** A question or form shown over the explorer. */
-private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, VAULT, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
+private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, VAULT, STORAGE, APPEARANCE, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
 
 @Composable
 fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
@@ -69,11 +72,18 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     when (prompt) {
         Prompt.BACKUP -> return BackupScreen({ prompt = null })
         Prompt.VAULT -> return VaultScreen({ prompt = null })
+        Prompt.APPEARANCE -> return AppearanceScreen({ prompt = null })
+        Prompt.STORAGE -> return StatisticsScreen({ prompt = null }, {
+            prompt = null
+            viewModel.checkStorage()
+        })
         else -> Unit
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.add(it) }
 
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+
+    ShareWhenReady(viewModel)
 
     val folders = path.orEmpty()
     BackHandler(state != ExplorerState(sort = state.sort, grid = state.grid, limit = state.limit)) {
@@ -125,7 +135,8 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
             if (state.tab == Tab.TRANSFERS) {
                 TransferList(viewModel)
             } else {
-                if (state.tab == Tab.FILES && state.selection.size == 0 && state.carried == null) {
+                val hasFilters = state.tab == Tab.FILES || state.tab == Tab.PHOTOS
+                if (hasFilters && state.selection.size == 0 && state.carried == null) {
                     Filters(state, tags.orEmpty(), overview?.conflicts ?: 0, viewModel)
                 }
                 Box(Modifier.weight(1f)) { FileList(state, listing, viewModel) }
@@ -137,8 +148,28 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     prompt?.let { Prompts(it, state, listing, viewModel) { prompt = null } }
 }
 
+/** Opens the system's share sheet, but only while this screen is showing. */
+@Composable
+private fun ShareWhenReady(viewModel: ExplorerViewModel) {
+    val context = LocalContext.current
+    val ready by viewModel.sharing.collectAsStateWithLifecycle()
+    LaunchedEffect(ready) {
+        val (uris, type) = ready ?: return@LaunchedEffect
+        viewModel.shared()
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+        // Access is granted for what is in the clip.
+        intent.clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        context.startActivity(Intent.createChooser(intent.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    }
+}
+
 private val TABS: List<Triple<Tab, Int, Int>> = listOf(
     Triple(Tab.FILES, R.drawable.ic_folder, R.string.files),
+    Triple(Tab.PHOTOS, R.drawable.ic_photo, R.string.photos),
     Triple(Tab.FAVORITES, R.drawable.ic_star, R.string.favorites),
     Triple(Tab.TRASH, R.drawable.ic_delete, R.string.trash),
     Triple(Tab.TRANSFERS, R.drawable.ic_transfers, R.string.transfers),
@@ -170,7 +201,7 @@ private fun Prompts(
         }
         Prompt.TAG -> NameDialog(R.string.add_tag, "", onDone) { viewModel.addTag(files, it) }
         Prompt.SYNC -> SyncSheet(viewModel, onDone)
-        Prompt.BACKUP, Prompt.VAULT -> Unit // Fills the screen instead.
+        Prompt.BACKUP, Prompt.VAULT, Prompt.STORAGE, Prompt.APPEARANCE -> Unit // Fills the screen instead.
         Prompt.DELETE_SELECTED -> DeleteDialog(onDone) { viewModel.deleteForever(state.selection) }
         Prompt.EMPTY_TRASH -> DeleteDialog(onDone) { viewModel.deleteForever(null) }
         Prompt.SIGN_OUT -> ConfirmDialog(
@@ -219,19 +250,22 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
         },
         actions = {
             when (state.tab) {
-                Tab.FILES, Tab.FAVORITES -> {
+                Tab.FILES, Tab.PHOTOS, Tab.FAVORITES -> {
                     BarButton(R.drawable.ic_search, R.string.search) { viewModel.setSearch("") }
                     Menu(
-                        listOf(
+                        // The timeline has an order and a layout of its own.
+                        (if (state.tab == Tab.PHOTOS) emptyList() else listOf(
                             (if (state.grid) R.string.list_view else R.string.grid_view) to
                                 { viewModel.setGrid(!state.grid) },
                             R.string.sort_name to { viewModel.setSort(FileSort.NAME) },
                             R.string.sort_added to { viewModel.setSort(FileSort.ADDED) },
                             R.string.sort_size to { viewModel.setSort(FileSort.SIZE) },
+                        )) + listOf(
                             R.string.vault to { ask(Prompt.VAULT) },
                             R.string.backup to { ask(Prompt.BACKUP) },
                             R.string.sync to { ask(Prompt.SYNC) },
-                            R.string.check_storage to viewModel::checkStorage,
+                            R.string.storage to { ask(Prompt.STORAGE) },
+                            R.string.appearance to { ask(Prompt.APPEARANCE) },
                             R.string.sign_out to { ask(Prompt.SIGN_OUT) },
                         ),
                     )
@@ -283,6 +317,7 @@ private fun SelectionBar(state: ExplorerState, listing: Listing?, viewModel: Exp
                     if (selection.size == 1) add(R.string.rename to { ask(Prompt.RENAME) })
                     // Folders cannot be copied, tagged or marked as favorites.
                     if (selection.folders.isEmpty()) {
+                        add(R.string.share to { viewModel.share(selection.files) })
                         add(R.string.copy to { viewModel.pickUp(selection, isCopy = true) })
                         add(R.string.add_tag to { ask(Prompt.TAG) })
                         val favorite = listing?.files.orEmpty().filter { it.id in selection.files }.any { !it.isFavorite }
@@ -334,6 +369,10 @@ private fun Filters(state: ExplorerState, tags: List<Tag>, conflicts: Int, viewM
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         Arrangement.spacedBy(8.dp),
     ) {
+        if (state.tab == Tab.PHOTOS) {
+            CategoryChips(state, CATEGORIES.take(2), viewModel)
+            return@Row
+        }
         // Kept while selected, so that the filter can be switched off after the last conflict is settled.
         if (conflicts > 0 || state.conflictsOnly) {
             FilterChip(
@@ -341,14 +380,19 @@ private fun Filters(state: ExplorerState, tags: List<Tag>, conflicts: Int, viewM
                 { Text(stringResource(R.string.conflicting)) },
             )
         }
-        for ((category, label) in CATEGORIES) {
-            val selected = state.category == category
-            FilterChip(selected, { viewModel.setCategory(category.takeIf { !selected }) }, { Text(stringResource(label)) })
-        }
+        CategoryChips(state, CATEGORIES, viewModel)
         for (tag in tags) {
             val selected = state.tagId == tag.id
             FilterChip(selected, { viewModel.setTag(tag.id.takeIf { !selected }) }, { Text("#${tag.name}") })
         }
+    }
+}
+
+@Composable
+private fun CategoryChips(state: ExplorerState, categories: List<Pair<FileCategory, Int>>, viewModel: ExplorerViewModel) {
+    for ((category, label) in categories) {
+        val selected = state.category == category
+        FilterChip(selected, { viewModel.setCategory(category.takeIf { !selected }) }, { Text(stringResource(label)) })
     }
 }
 

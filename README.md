@@ -6,7 +6,8 @@ server. Shared logic is Kotlin Multiplatform so that iOS can follow.
 **Status:** The storage engine (sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on
 another device), file management (folders, move and copy, search, filters, previews, favorites, tags, trash),
 synchronization between devices with version history and conflict handling, and automatic backup of photo folders and
-chosen folders. An encrypted vault hides chosen files from Telegram; everything else in the channel is not encrypted.
+chosen folders. A photo timeline, storage statistics, sharing
+through other apps, and an encrypted vault that hides chosen files from Telegram. Everything else in the channel is not encrypted.
 
 ## Build
 

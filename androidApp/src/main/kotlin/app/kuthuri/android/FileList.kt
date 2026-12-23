@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -61,23 +62,20 @@ fun FileList(state: ExplorerState, listing: Listing?, viewModel: ExplorerViewMod
                 state.isFiltered -> R.string.no_results
                 state.tab == Tab.FAVORITES -> R.string.empty_favorites
                 state.tab == Tab.TRASH -> R.string.empty_trash
+                state.tab == Tab.PHOTOS -> R.string.empty_photos
                 else -> R.string.empty
             },
         )
         return
     }
+    if (state.tab == Tab.PHOTOS) return PhotoTimeline(state, listing.files, viewModel)
     val selecting = state.selection.size > 0
     // While items are being carried, taps only navigate, so that folders stay reachable.
     val canSelect = state.carried == null
     // Each place keeps its own scroll position, starting from the top.
     key(state.tab, state.folderId, state.isFiltered) {
         val scroll = rememberLazyGridState()
-        LaunchedEffect(scroll, viewModel) {
-            snapshotFlow {
-                val last = scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                scroll.layoutInfo.totalItemsCount to (last + 50 >= scroll.layoutInfo.totalItemsCount)
-            }.collect { (_, nearEnd) -> if (nearEnd) viewModel.showMore() }
-        }
+        LoadMoreNearEnd(scroll, viewModel)
         LazyVerticalGrid(
             columns = if (state.grid) GridCells.Adaptive(112.dp) else GridCells.Fixed(1),
             state = scroll,
@@ -104,6 +102,14 @@ fun FileList(state: ExplorerState, listing: Listing?, viewModel: ExplorerViewMod
             }
         }
     }
+}
+
+@Composable
+fun LoadMoreNearEnd(scroll: LazyGridState, viewModel: ExplorerViewModel) = LaunchedEffect(scroll, viewModel) {
+    snapshotFlow {
+        val last = scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        scroll.layoutInfo.totalItemsCount to (last + 50 >= scroll.layoutInfo.totalItemsCount)
+    }.collect { (_, nearEnd) -> if (nearEnd) viewModel.showMore() }
 }
 
 @Composable

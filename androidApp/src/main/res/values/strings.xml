@@ -240,4 +240,44 @@
     <string name="open_elsewhere">Open in another app</string>
     <string name="leaving_vault">A saved copy is not encrypted. An app you open the file in can keep a copy too.</string>
     <string name="delete_vault_file_explanation">This also deletes it from your Telegram account. It cannot be undone.</string>
+
+    <string name="photos">Photos</string>
+    <string name="empty_photos">Photos and videos you store appear here, by the month they were taken.</string>
+    <string name="select">Select</string>
+    <string name="deselect">Deselect</string>
+    <string name="share">Share</string>
+    <string name="preparing_share">Downloading, then you can choose where to share</string>
+    <string name="nothing_to_share">These files are not available</string>
+
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">Same as the device</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="wallpaper_colors">Use colors from the wallpaper</string>
+    <string name="start_with">Start with</string>
+
+    <string name="storage">Storage</string>
+    <string name="library_size">Your files</string>
+    <string name="library_size_explanation">The size of the files themselves, wherever they are.</string>
+    <string name="total">Library</string>
+    <string name="earlier_versions">Earlier versions</string>
+    <string name="remote_size">In your Telegram account</string>
+    <string name="remote_size_explanation">An estimate from what this device knows. Identical content is stored once.</string>
+    <string name="estimate">Stored</string>
+    <string name="saved_by_sharing">Not stored twice</string>
+    <string name="local_size">On this device</string>
+    <string name="local_size_explanation">Clearing finished transfers removes downloaded files from here.</string>
+    <string name="previews">Previews</string>
+    <string name="downloaded">Downloaded</string>
+    <string name="uploaded">Uploaded</string>
+    <string name="waiting_to_send">Waiting to be sent</string>
+    <string name="transfer_history">Transfers</string>
+    <string name="transfer_history_explanation">Only from this device, counted since this version was installed.</string>
+    <string name="last_30_days">Last 30 days</string>
+    <string name="last_year">Last year</string>
+    <plurals name="files_and_size">
+        <item quantity="one">%1$d file, %2$s</item>
+        <item quantity="other">%1$d files, %2$s</item>
+    </plurals>
 </resources>

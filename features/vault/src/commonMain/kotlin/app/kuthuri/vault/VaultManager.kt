@@ -8,8 +8,6 @@ import app.kuthuri.domain.FileScope
 import app.kuthuri.domain.FileSort
 import app.kuthuri.domain.JobId
 import app.kuthuri.domain.Selection
-import app.kuthuri.domain.TransferDirection
-import app.kuthuri.domain.TransferState
 import app.kuthuri.domain.TransferStore
 import app.kuthuri.domain.VaultRecord
 import app.kuthuri.domain.VaultStore
@@ -229,21 +227,8 @@ class VaultManager(
     /**
      * Downloads a file, still encrypted, unless that was done before. [onQueued] has to see to it that transfers run.
      */
-    suspend fun fetch(account: Account, item: VaultItem, onQueued: () -> Unit): Path {
-        val version = item.entry.version
-        transfers.observeJobs(account.id).first()
-            .find { it.direction == TransferDirection.RESTORE && it.state == TransferState.COMPLETED && it.version.id == version.id }
-            ?.localPath?.toPath()?.takeIf { withContext(io) { fileSystem.exists(it) } }?.let { return it }
-        val id = engine.enqueueRestore(account.id, version.id)
-        onQueued()
-        val job = transfers.observeJobs(account.id).map { jobs -> jobs.find { it.id == id } }.first { job ->
-            job == null || job.state in FINAL_STATES
-        }
-        if (job?.state != TransferState.COMPLETED) {
-            throw StorageException.NotFound(job?.lastError ?: "The download was cancelled")
-        }
-        return job.localPath.toPath()
-    }
+    suspend fun fetch(account: Account, item: VaultItem, onQueued: () -> Unit): Path =
+        engine.fetch(account.id, item.entry.version, onQueued).localPath.toPath()
 
     /** Reads a [fetch]ed file. Damaged or altered content fails with [DecryptionException] before it is returned. */
     fun decrypt(fetched: Path, item: VaultItem): Source = open().decrypt(fileSystem.source(fetched), item.info)
@@ -277,6 +262,5 @@ class VaultManager(
 
     private companion object {
         const val OPAQUE_TYPE = "application/octet-stream"
-        val FINAL_STATES = setOf(TransferState.COMPLETED, TransferState.FAILED, TransferState.CANCELLED)
     }
 }
