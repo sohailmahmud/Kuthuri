@@ -73,6 +73,7 @@ class KuthuriApp : Application() {
             androidContext(this@KuthuriApp)
             modules(appModule)
         }
+        get<CrashLog>().install()
         // Left over if the app was killed while another one showed a file from the vault.
         scope.launch { get<VaultManager>().wipeTemporaryFiles() }
         if (!hasTelegramCredentials) return
@@ -163,6 +164,7 @@ internal val appModule = module {
     viewModel { BackupViewModel(androidContext() as Application, get(), get(), get()) }
     single<StatisticsStore> { SqlStatisticsStore(get(), Dispatchers.IO) }
     viewModel { StatisticsViewModel(androidContext() as Application, get(), get(), get()) }
+    single { CrashLog(androidContext()) }
     single { Appearance(androidContext()) }
     single { DocumentReader(androidContext()) }
     single<VaultStore> { SqlVaultStore(get(), Dispatchers.IO, get()) }

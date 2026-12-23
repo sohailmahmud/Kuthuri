@@ -77,8 +77,6 @@
 - **Old snapshots stay in the channel.** They are small, but nothing removes them.
 - **Version retention.** The blueprint lists it under backup. Every version is kept until the file is deleted for good.
   Removing old ones needs a deletion record that other devices do not take for a deleted file.
-- **TDLib binary.** It comes from the third-party `tdlibx` package on JitPack. That code handles the user's whole
-  Telegram session, so release builds should use a binary built from Telegram's source.
 - **Local index encryption.** The index is protected by the app sandbox and by the encryption Android applies to all app
   data. The blueprint asks for encrypted sensitive metadata. Vault details already are. For the rest it would take a
   bundled SQLite with encryption, which adds several megabytes and has to be tested on phones.
@@ -86,6 +84,6 @@
   backup is then stopped and continues later. Scheduled runs usually may not start one at all and get about ten minutes
   at a time, so a file that takes longer needs "Back up now" with the app open. User-initiated data transfer jobs could
   help.
-- **Google Play's photo policy.** Reading the whole photo library has to be declared, with backup as the core purpose.
+- **Google Play's photo policy.** The declaration is written, in [store.md](../release/store.md). Google decides.
 - **Telegram terms.** Reviewed in [terms-review.md](../telegram/terms-review.md). Whether Telegram accepts an app that only stores
   files is a question for Telegram itself.

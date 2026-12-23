@@ -3,8 +3,8 @@
 A personal cloud for Android that keeps files in a private channel in your own Telegram account. No application
 server. Shared logic is Kotlin Multiplatform so that iOS can follow.
 
-**Status:** Everything below is built and covered by automated tests, but has not yet been tried on a phone with a real
-account.
+**Status:** Version 0.9.0, ready for a first test on a phone. Everything below is built and covered by automated tests, but has
+not yet run on a phone with a real account.
 
 - Storage: sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on another device
 - Files: folders, move and copy, search, filters, previews, favorites, tags, trash, photo timeline, storage statistics
@@ -30,6 +30,11 @@ Needs JDK 21 and Android SDK platforms 37.0 and 37.1.
    ```bash
    ./gradlew :androidApp:installDebug
    ```
+
+## Release
+
+[Making a release](docs/release/releasing.md) covers signing, TDLib from source and rolling out, [Beta](docs/release/beta.md)
+who tests what, and [Google Play](docs/release/store.md) the store's questions. Its texts and pictures are in `fastlane/`.
 
 ## Test
 
@@ -66,5 +71,7 @@ Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 
 Modules for later phases are added when they have something in them.
 
+- [User guide](docs/user-guide.md)
+- [Privacy policy](docs/legal/privacy-policy.md) and [licenses](docs/legal/licenses.md), which are also in the app
 - [Telegram storage format](docs/telegram/storage-format.md)
 - [Design notes and open decisions](docs/development/notes.md)

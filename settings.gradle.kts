@@ -12,6 +12,11 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // TDLib built from Telegram's source, by tools/tdlib/build.sh.
+        exclusiveContent {
+            forRepository { maven(rootDir.resolve("tools/tdlib/repository")) }
+            filter { includeGroup("app.kuthuri") }
+        }
         // JitPack serves only the prebuilt TDLib; nothing else may resolve from it.
         exclusiveContent {
             forRepository { maven("https://jitpack.io") }

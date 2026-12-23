@@ -309,4 +309,16 @@
         <item quantity="one">%1$d file could not be imported</item>
         <item quantity="other">%1$d files could not be imported</item>
     </plurals>
+
+    <string name="photo_access">Access to your photos</string>
+    <string name="photo_access_explanation">Kuthuri reads the photos and videos in the folders you choose, including where they were taken, and sends copies to the private channel in your Telegram account. It does this on a schedule, also while the app is closed.\n\nThe copies are not encrypted, so Telegram can technically read them. Nobody else gets them. You can stop at any time by turning the backup off.</string>
+
+    <string name="about">About</string>
+    <string name="version">Kuthuri %1$s</string>
+    <string name="no_promise">What you store depends on your Telegram account. If it is closed or restricted, or Telegram changes what it allows, you may lose access. Keep another copy of anything you cannot do without.</string>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="licenses">Open source licenses</string>
+    <string name="report_problem">Report a problem</string>
+    <string name="report_explanation">Kuthuri sends no reports by itself. If something went wrong, you can share the text below with the developer, at the address on the app\'s store page. It holds no names of files, folders or accounts. Read it first, and add what you were doing.</string>
+    <string name="share_report">Share this text</string>
 </resources>

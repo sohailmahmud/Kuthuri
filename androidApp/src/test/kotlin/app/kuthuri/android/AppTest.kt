@@ -7,6 +7,11 @@ import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -31,6 +36,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import androidx.exifinterface.media.ExifInterface
 import androidx.work.Configuration
 import androidx.work.NetworkType
@@ -64,6 +70,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.sin
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -591,6 +599,136 @@ class AppTest {
         shadowOf(app).denyPermissions(*photoPermissions)
         val refused = runCatching { runBlocking { koin.get<DeviceScanner>().scan(profile.sources[0]) } }.exceptionOrNull()
         assertEquals(app.getString(R.string.source_no_access), (refused as SourceUnavailableException).message)
+    }
+
+    @Test
+    fun saysWhatHappensToPhotosBeforeAskingForThem() {
+        openExplorer()
+        clickIcon(R.string.more)
+        click(R.string.backup)
+        waitForText(app.getString(R.string.add_backup))
+        click(R.string.add_backup)
+        click(R.string.add_photos)
+        waitForText(app.getString(R.string.photo_access_explanation))
+        screenshot("photo-access")
+        click(R.string.cancel)
+        compose.onNodeWithText(app.getString(R.string.photo_access_explanation)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.photos_no_access)).assertDoesNotExist()
+    }
+
+    @Test
+    fun tellsAboutItselfAndSharesAReportWithoutSigningIn() {
+        auth.state.value = AuthState.WaitPhoneNumber(sessionWasRevoked = false)
+        show { SignInScreen() }
+        compose.onNodeWithText(app.getString(R.string.about)).performScrollTo().performClick()
+        screenshot("about")
+        click(R.string.privacy_policy)
+        waitForText("runs no server")
+        compose.onNodeWithText("Who else gets your data").performScrollTo().assertIsDisplayed()
+        screenshot("privacy")
+        clickIcon(R.string.back)
+        click(R.string.licenses)
+        waitForText("SQLCipher")
+        screenshot("licenses")
+        clickIcon(R.string.back)
+        click(R.string.report_problem)
+        waitForText("No crash recorded")
+        screenshot("report")
+        click(R.string.share_report)
+        @Suppress("DEPRECATION")
+        val send = shadowOf(app).nextStartedActivity.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertTrue("Storage: signed out" in send.getStringExtra(Intent.EXTRA_TEXT)!!)
+        clickIcon(R.string.back)
+        clickIcon(R.string.back)
+        waitForText(app.getString(R.string.phone_number))
+    }
+
+    /** A library someone could have, in the size that Google Play asks for. See docs/release/store.md. */
+    @Test
+    @Config(application = Application::class, sdk = [36], qualifiers = "w360dp-h640dp-xxhdpi")
+    fun looksRightWithAFullLibrary() {
+        val (viewModel, drain) = openExplorer()
+        scope.launch { viewModel.jobs.collect {} }
+        val months = listOf("2026:11", "2026:11", "2026:11", "2026:11", "2026:11", "2026:09", "2026:09", "2026:09", "2026:06", "2026:06", "2026:06", "2026:06")
+        months.forEachIndexed { i, month ->
+            val file = File(app.cacheDir, "IMG_${2041 - i}.jpg")
+            file.outputStream().use { landscape(i).compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            ExifInterface(file).apply { setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, "$month:${28 - i} 10:00:00") }.saveAttributes()
+            viewModel.addFile(file.name, file.readBytes(), "image/jpeg")
+        }
+        val documents = mapOf("Lease agreement.pdf" to 482_113, "Insurance 2026.pdf" to 804_551, "Bicycle manual.pdf" to 910_020, "Recipes.txt" to 14_200)
+        for ((name, size) in documents) {
+            viewModel.addFile(name, ByteArray(size) { name[it % name.length].code.toByte() }, if (name.endsWith("pdf")) "application/pdf" else "text/plain")
+        }
+        waitForJobs(viewModel, months.size + documents.size)
+        drain()
+        listOf("Family", "House", "Travel").forEach(viewModel::createFolder)
+        waitForText("Travel")
+        waitFor { viewModel.listing.value?.files?.size == months.size + documents.size }
+        compose.waitForIdle()
+        screenshot("store-2-files")
+        click(R.string.photos)
+        waitForText("November 2026")
+        compose.waitForIdle()
+        screenshot("store-1-photos")
+        click(R.string.files)
+
+        val koin = KoinPlatform.getKoin()
+        val account = (koin.get<StorageCoordinator>().status.value as StorageStatus.Ready).account
+        shadowOf(app).grantPermissions(*photoPermissions)
+        val camera = arrayOf<Any?>("7", "Camera")
+        for (i in 1L..9L) DeviceFiles.photos += DeviceFiles.Photo(i, camera, "/sd/DCIM/Camera/$i.jpg", "photo $i")
+        clickIcon(R.string.more)
+        click(R.string.backup)
+        waitForText(app.getString(R.string.add_backup))
+        click(R.string.add_backup)
+        click(R.string.add_photos)
+        waitForText("Camera (9)")
+        compose.onNodeWithText("Camera (9)").performClick()
+        click(R.string.ok)
+        compose.onNodeWithText(app.getString(R.string.save_backup)).performScrollTo().performClick()
+        waitForText(app.getString(R.string.back_up_now))
+        val profile = runBlocking { koin.get<BackupStore>().profiles(account.id).single() }
+        runBlocking { koin.get<BackupEngine>().run(account, profile.id) }
+        waitForText(app.resources.getQuantityString(R.plurals.backed_up, 9, 9))
+        screenshot("store-3-backup")
+        clickIcon(R.string.back)
+
+        clickIcon(R.string.more)
+        click(R.string.vault)
+        waitForText(app.getString(R.string.create_vault))
+        screenshot("store-4-vault")
+        clickIcon(R.string.back)
+        clickIcon(R.string.more)
+        click(R.string.storage)
+        waitForText(app.getString(R.string.library_size))
+        screenshot("store-5-storage")
+        assertEquals(months.size + documents.size + 9, provider.size)
+    }
+
+    /** Hills under a sky, different for each [seed]. */
+    private fun landscape(seed: Int): Bitmap {
+        val random = Random(seed * 7 + 3)
+        val bitmap = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val (high, low, ground) = listOf(
+            Triple(0xFF7FB7D9, 0xFFF6E3C5, 0xFF2F6B57), Triple(0xFF2B3A67, 0xFFF08A5D, 0xFF2A2438),
+            Triple(0xFF8EC9C0, 0xFFFDF6E3, 0xFF5B7B4A), Triple(0xFFE8A87C, 0xFFFBE8D3, 0xFF7A4B4B),
+        )[seed % 4]
+        paint.shader = LinearGradient(0f, 0f, 0f, 380f, high.toInt(), low.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, 480f, 480f, paint)
+        paint.shader = null
+        paint.color = 0xCCFFF4D6.toInt()
+        canvas.drawCircle(80f + random.nextInt(320), 90f + random.nextInt(90), 34f, paint)
+        for (layer in 0..2) {
+            paint.color = ColorUtils.blendARGB(low.toInt(), ground.toInt(), 0.45f + layer * 0.27f)
+            val phase = random.nextFloat() * 6f
+            val hills = Path().apply { moveTo(0f, 480f) }
+            for (x in 0..480 step 8) hills.lineTo(x.toFloat(), 260f + layer * 65f + 38f * sin(x / (60f + layer * 25f) + phase))
+            canvas.drawPath(hills.apply { lineTo(480f, 480f) }, paint)
+        }
+        return bitmap
     }
 
     /** The one on screen. */

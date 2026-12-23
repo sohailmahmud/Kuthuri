@@ -27,11 +27,11 @@ asked before publishing: whether an app that stores files but is no messenger is
 | 1.4 No actions without the user's knowledge | Met: the channel is announced at sign-in. Read marks, online status and other people's chats are not touched. |
 | 1.5 No AI training on Telegram data | Met: there is none. Any later face recognition or smart search has to be checked against this first. |
 | 2.1 Own api_id | **To do by the publisher.** Each phone number gets one. Builds without one do not connect. |
-| 2.2 Say that the app uses the Telegram API | Met in the app, on the sign-in screen. **To do:** the same, prominently, in the store description. |
+| 2.2 Say that the app uses the Telegram API | Met in the app, on the sign-in screen. The store description says so in its second paragraph. |
 | 2.3, 2.4 Name and logo | Met: neither is used in the app's name or icon. |
 | 3.1, 3.2 Monetisation | None. If that changes, the store description has to say how. |
 | 3.3 Sponsored messages | Does not apply: other people's channels are never shown. |
-| Terms of service: 18 or older in the EU, UK and Australia | **To do:** consider it for the store's age rating. |
+| Terms of service: 18 or older in the EU, UK and Australia | Set the store's target age to 18 and over. See [store.md](../release/store.md). |
 
 ## Limits the app keeps to
 

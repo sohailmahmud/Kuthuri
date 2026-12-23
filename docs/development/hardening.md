@@ -29,6 +29,8 @@ Telegram account was available, so nothing here replaces [the manual test](manua
 - **Untrusted input:** 30,000 damaged records, 20,000 damaged journal entries and 3,000 damaged ZIP files are read in each
   test run. None may do anything but be refused.
 - **Libraries:** none of the 184 in the release build has a known vulnerability in the OSV database (23 December 2026).
+  That does not cover what is compiled into TDLib. The third-party package contains OpenSSL 1.1.1w, unsupported since 2023, so
+  releases use TDLib built by `tools/tdlib/build.sh` with OpenSSL 3.5. See [releasing.md](../release/releasing.md).
 - **Vault:** see `VaultTest` for published test vectors and every kind of tampering.
 
 ## Recovery

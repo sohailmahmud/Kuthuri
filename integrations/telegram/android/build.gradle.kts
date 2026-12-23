@@ -20,7 +20,9 @@ kotlin {
 dependencies {
     api(projects.core.domain)
     api(projects.core.storage)
-    implementation(libs.tdlib)
+    // Releases use what tools/tdlib/build.sh makes from the same source. It takes too long for everyday work.
+    val fromSource = providers.gradleProperty("kuthuri.tdlib.source").map(String::toBoolean).getOrElse(false)
+    implementation(if (fromSource) libs.tdlib.source else libs.tdlib)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

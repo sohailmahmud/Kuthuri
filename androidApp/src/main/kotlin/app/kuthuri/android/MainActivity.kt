@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -29,6 +30,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -104,8 +108,13 @@ private fun Root(auth: AuthGateway = koinInject(), coordinator: StorageCoordinat
         AuthState.Ready -> when (val current = status) {
             StorageStatus.SignedOut, StorageStatus.Connecting -> Progress(stringResource(R.string.finding_storage))
             StorageStatus.BuildingIndex -> Progress(stringResource(R.string.building_index))
-            is StorageStatus.Failed -> Notice(current.message) {
-                Button(coordinator::retry) { Text(stringResource(R.string.retry)) }
+            is StorageStatus.Failed -> {
+                var about by rememberSaveable { mutableStateOf(false) }
+                if (about) return AboutScreen { about = false }
+                Notice(current.message) {
+                    Button(coordinator::retry) { Text(stringResource(R.string.retry)) }
+                    TextButton({ about = true }) { Text(stringResource(R.string.about)) }
+                }
             }
             is StorageStatus.Ready -> {
                 RequestNotifications()

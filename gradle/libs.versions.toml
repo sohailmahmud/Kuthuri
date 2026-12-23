@@ -47,6 +47,7 @@ work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
 zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 tdlib = { module = "com.github.tdlibx:td", version.ref = "tdlib" }
+tdlib-source = { module = "app.kuthuri:tdlib", version.ref = "tdlib" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 junit = { module = "junit:junit", version.ref = "junit" }
 compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }

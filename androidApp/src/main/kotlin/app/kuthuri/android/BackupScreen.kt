@@ -89,7 +89,7 @@ private fun PhotoAccessNotice() {
         refresh()
         onPauseOrDispose {}
     }
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
+    val request = rememberPhotoRequest(refresh)
     val message = when {
         access == PhotoAccess.NONE -> R.string.photos_no_access
         access == PhotoAccess.SELECTED -> R.string.photos_selected_only
@@ -98,8 +98,21 @@ private fun PhotoAccessNotice() {
     }
     Column {
         Text(stringResource(message), color = MaterialTheme.colorScheme.error)
-        TextButton({ request.launch(photoPermissions) }) { Text(stringResource(R.string.change_access)) }
+        TextButton(request) { Text(stringResource(R.string.change_access)) }
     }
+}
+
+/** Asks for access to the photo library, after saying what happens to what is in it. */
+@Composable
+private fun rememberPhotoRequest(onAnswer: () -> Unit): () -> Unit {
+    var explaining by rememberSaveable { mutableStateOf(false) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onAnswer() }
+    if (explaining) {
+        ConfirmDialog(R.string.photo_access, R.string.photo_access_explanation, R.string.next, { explaining = false }) {
+            request.launch(photoPermissions)
+        }
+    }
+    return { explaining = true }
 }
 
 @Composable
@@ -260,8 +273,7 @@ private fun Sources(draft: BackupProfile, viewModel: BackupViewModel) {
         refused = context.photoAccess() == PhotoAccess.NONE
         if (!refused) viewModel.chooseAlbums()
     }
-    val request =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { chooseAlbums() }
+    val request = rememberPhotoRequest(chooseAlbums)
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree != null) viewModel.addFolder(tree)
     }
@@ -277,7 +289,7 @@ private fun Sources(draft: BackupProfile, viewModel: BackupViewModel) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({
             if (context.photoAccess() == PhotoAccess.ALL && context.hasPhotoLocations()) chooseAlbums()
-            else request.launch(photoPermissions)
+            else request()
         }) { Text(stringResource(R.string.add_photos)) }
         OutlinedButton({ pickFolder.launch(null) }) { Text(stringResource(R.string.add_folder)) }
     }

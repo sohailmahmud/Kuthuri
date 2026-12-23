@@ -23,7 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -77,6 +80,8 @@ fun SignInScreen(modifier: Modifier = Modifier, viewModel: SignInViewModel = koi
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val stepError by viewModel.error.collectAsStateWithLifecycle()
     val error = stepError?.takeIf { it.step == state }?.message
+    var about by rememberSaveable { mutableStateOf(false) }
+    if (about) return AboutScreen { about = false }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -133,6 +138,7 @@ fun SignInScreen(modifier: Modifier = Modifier, viewModel: SignInViewModel = koi
             // Signing out is the only way back that TDLib accepts from every step, including the QR code.
             TextButton({ viewModel.submit { signOut() } }, enabled = !busy) { Text(stringResource(R.string.start_over)) }
         }
+        TextButton({ about = true }) { Text(stringResource(R.string.about)) }
     }
 }
 

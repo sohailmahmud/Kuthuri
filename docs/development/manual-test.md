@@ -60,3 +60,6 @@ spare account.
 34. **Largest file:** store and restore a file of just under 2 GB. One slightly over is refused.
 35. **Update:** install an older build, add files, folders and a backup, then install the new one over it. All are still there.
 36. **Large text:** choose the largest font and display size in the system settings. Every button can be reached and read.
+37. **Release from the store:** install the internal test version from Google Play and repeat steps 1 to 5. It starts, signs in
+    and transfers. This is the only check of the minified app and of TDLib built from source.
+38. **Reporting:** About opens before and after signing in. The report names no file and can be shared.
