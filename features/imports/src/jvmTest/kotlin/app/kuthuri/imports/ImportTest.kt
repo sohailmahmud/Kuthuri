@@ -191,4 +191,42 @@ with zipfile.ZipFile(sys.argv[1] + '/lzma.zip', 'w', zipfile.ZIP_LZMA) as z: z.w
             }
         }
     }
+
+    /** An export can be cut short or altered, and a ZIP can be made to do harm. */
+    @Test
+    fun damagedArchivesOnlyEverFailAsUnreadable() {
+        val directory = createTempDirectory("zip").toFile()
+        try {
+            val good = ByteArrayOutputStream().also { out ->
+                ZipOutputStream(out).use { zip ->
+                    for (name in listOf("a/b.txt", "../../c.txt", "result.json")) {
+                        zip.putNextEntry(ZipEntry(name))
+                        zip.write("""{"name":"x","messages":[{"id":1,"file":"a/b.txt"}]}""".toByteArray())
+                        zip.closeEntry()
+                    }
+                }
+            }.toByteArray()
+            val random = Random(3)
+            var readable = 0
+            repeat(3_000) {
+                val bytes = good.copyOf(if (it % 5 == 0) random.nextInt(good.size) else good.size)
+                repeat(random.nextInt(1, 5)) { if (bytes.isNotEmpty()) bytes[random.nextInt(bytes.size)] = random.nextInt().toByte() }
+                val file = File(directory, "x.zip").apply { writeBytes(bytes) }
+                try {
+                    ZipArchive(FileInputStream(file).channel) { "x/y" }.use { archive ->
+                        for (source in ExportReader().read(archive.files(""))) {
+                            assertEquals(emptyList(), source.folders.filter { it == ".." })
+                            source.open().buffer().use { it.request(10_000_000) }
+                        }
+                    }
+                    readable++
+                } catch (_: IOException) {
+                    // What callers expect.
+                }
+            }
+            println("$readable of 3000 damaged archives were still readable")
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 }

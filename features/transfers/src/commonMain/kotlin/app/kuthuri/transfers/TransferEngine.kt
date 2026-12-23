@@ -56,10 +56,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.FileSystem
+import okio.HashingSource
 import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.Source
+import okio.blackholeSink
 import okio.buffer
 import okio.use
 
@@ -69,8 +71,13 @@ class UploadSource(
     val modifiedAt: Instant?,
     /** For a vault file. [open] then gives encrypted content, and the other values reveal nothing. */
     val sealed: String? = null,
+    /** As far as is known beforehand. */
+    val sizeBytes: Long = 0,
     val open: () -> Source,
 )
+
+/** This device has too little space left. Making room solves it, so the file itself is not at fault. */
+class LowSpaceException : IOException("There is not enough free space on this device")
 
 /** The source file an upload is for, and the version last [stored] from it, if that is still known. */
 class BackupUpload(val item: BackupItemId, val stored: FileVersion?)
@@ -105,6 +112,8 @@ class TransferEngine(
     private val deviceName: String,
     private val clock: Clock,
     private val io: CoroutineDispatcher,
+    /** Space left where [stagingDir] and [restoreDir] are. */
+    private val freeBytes: () -> Long = { Long.MAX_VALUE },
 ) {
     private class Active(val id: JobId, val coroutine: Job)
 
@@ -127,16 +136,16 @@ class TransferEngine(
     ): JobId = stagingLock.withLock {
         val jobId = Uuid.random().toString()
         val dir = stagingDir / jobId
+        requireAllowedSize(source.sizeBytes)
         try {
             val staged = dir / stagedName(source.name)
             val copy = withContext(io) {
+                requireSpace(source.sizeBytes)
                 fileSystem.createDirectories(dir)
-                source.open().buffer().use { fileSystem.copyHashing(it, staged) }
+                source.open().buffer().use { fileSystem.copyHashing(it, staged, provider.maxObjectBytes) }
             }
             if (copy.sizeBytes == 0L) throw StorageException.Rejected("Empty files cannot be stored")
-            if (copy.sizeBytes > provider.maxObjectBytes) {
-                throw StorageException.Rejected("File is larger than the storage provider allows")
-            }
+            requireAllowedSize(copy.sizeBytes)
             val media = withContext(io) { inspect(staged, source.mimeType, copy.hash) }
             val now = clock.now()
             val stored = backup?.stored
@@ -469,15 +478,17 @@ class TransferEngine(
 
     /** Leaves nothing at the destination unless the content matches its hash. */
     private suspend fun fetchVerified(ref: RemoteRef, job: TransferJob): Boolean {
+        withContext(io) { requireSpace(job.version.sizeBytes) }
         val cached = provider.download(ref, progressRecorder(job.id))
         val target = job.localPath.toPath()
-        val partial = target.parent!! / "content.part"
         val intact = withContext(io) {
             fileSystem.createDirectories(target.parent!!)
-            val copy = fileSystem.source(cached).buffer().use { fileSystem.copyHashing(it, partial) }
-            val matches = copy.hash == job.version.hash
-            if (matches) fileSystem.atomicMove(partial, target) else fileSystem.delete(partial)
-            matches
+            val hash = HashingSource.sha256(fileSystem.source(cached)).use { source ->
+                source.buffer().readAll(blackholeSink())
+                source.hash.hex()
+            }
+            // Moved, not copied: a large file would need twice its size otherwise.
+            (hash == job.version.hash.hex).also { if (it) fileSystem.atomicMove(cached, target) }
         }
         provider.releaseDownload(ref)
         return intact
@@ -519,6 +530,14 @@ class TransferEngine(
         }
     }
 
+    private fun requireAllowedSize(bytes: Long) {
+        if (bytes > provider.maxObjectBytes) throw StorageException.Rejected("File is larger than the storage provider allows")
+    }
+
+    private fun requireSpace(bytes: Long) {
+        if (freeBytes() - SPACE_TO_LEAVE < bytes) throw LowSpaceException()
+    }
+
     private fun deleteQuietly(path: Path) {
         try {
             fileSystem.deleteRecursively(path)
@@ -555,6 +574,9 @@ class TransferEngine(
         const val MAX_ATTEMPTS = 5
         const val MAX_NAME_BYTES = 200
         const val MAX_PARENTS = 4
+
+        /** Android and the local index need some to go on working. */
+        const val SPACE_TO_LEAVE = 100L shl 20
         val FIRST_BACKOFF = 2.seconds
         val MAX_INLINE_WAIT = 1.minutes
         val CLOCK_SKEW = 1.days

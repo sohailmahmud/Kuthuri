@@ -202,6 +202,21 @@ class BackupEngineTest {
     }
 
     @Test
+    fun waitsForSpaceWithoutGivingUpOnAFile() = test { cloud ->
+        val a = Device(this, cloud)
+        a.sources["Docs"] = mutableMapOf("large.txt" to SourceText("x".repeat(500)), "small.txt" to SourceText("s"))
+        val profile = a.profile("Docs")
+        a.freeBytes = (100L shl 20) + 100
+        repeat(5) { assertIs<DrainResult.RetryLater>(a.backUp(profile)) }
+        assertEquals(listOf("small.txt"), a.files().map { it.name })
+        assertEquals(emptyList(), a.failed(profile))
+        assertTrue("free space" in a.lastRun(profile).message!!)
+        a.freeBytes = Long.MAX_VALUE
+        assertEquals(DrainResult.Finished, a.backUp(profile))
+        assertEquals(2, a.files().size)
+    }
+
+    @Test
     fun pausesWhenTheConnectionIsTheProblem() = test { cloud ->
         val a = Device(this, cloud)
         a.sources["Docs"] = (1..9).associate { "$it.txt" to SourceText("text $it") }.toMutableMap()

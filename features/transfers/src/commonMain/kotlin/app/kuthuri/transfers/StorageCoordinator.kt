@@ -8,6 +8,7 @@ import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,8 +79,11 @@ class StorageCoordinator(
             } catch (_: StorageException.Transient) {
                 delay(backoff)
                 backoff = minOf(backoff * 2, 60.seconds)
-            } catch (e: StorageException) {
-                mutableStatus.value = StorageStatus.Failed(e.message.orEmpty())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Besides what Telegram refuses, this covers a full disk. Crashing would happen again at every start.
+                mutableStatus.value = StorageStatus.Failed(e.message ?: "The local index could not be used")
                 return
             }
         }

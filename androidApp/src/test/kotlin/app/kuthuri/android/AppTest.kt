@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -34,7 +35,6 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.work.Configuration
 import androidx.work.NetworkType
 import androidx.work.WorkManager
-import app.kuthuri.domain.AuthException
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
 import app.kuthuri.domain.BackupStore
@@ -45,18 +45,12 @@ import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileLibrary
 import app.kuthuri.domain.FileQuery
 import app.kuthuri.domain.FileScope
-import app.kuthuri.domain.RemoteRef
 import app.kuthuri.domain.VersionId
 import app.kuthuri.storage.JournalPayload
 import app.kuthuri.storage.JournalPayloadCodec
 import app.kuthuri.storage.JournalRecord
-import app.kuthuri.storage.Manifest
-import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
-import app.kuthuri.storage.RemoteEntry
-import app.kuthuri.storage.StorageContainer
-import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.transfers.BackupEngine
 import app.kuthuri.transfers.DrainResult
@@ -75,21 +69,15 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.ByteString.Companion.toByteString
-import okio.Path
-import okio.Path.Companion.toOkioPath
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
@@ -103,12 +91,16 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Runs the real dependency graph, database and screens, replacing only Telegram. */
+/**
+ * Runs the real dependency graph, database and screens, replacing only Telegram. The Android versions are the oldest
+ * supported one, and those after which access to files, photos and notifications changed.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@org.robolectric.annotation.Config(application = Application::class, sdk = [36], qualifiers = "w400dp-h800dp-xhdpi")
+@Config(application = Application::class, sdk = [26, 30, 33, 36], qualifiers = "w400dp-h800dp-xhdpi")
 class AppTest {
     @get:Rule val compose = createComposeRule()
     private val app: Application get() = RuntimeEnvironment.getApplication()
@@ -182,6 +174,29 @@ class AppTest {
         waitForText("pet")
         compose.onNodeWithText("not valid", substring = true).assertDoesNotExist()
         screenshot("sign-in-password")
+    }
+
+    @Test
+    @Config(application = Application::class, sdk = [36], qualifiers = "ar-ldrtl-w320dp-h533dp-xhdpi", fontScale = 2f)
+    fun fitsASmallScreenWithLargeTextReadFromRightToLeft() = showMainScreens("small")
+
+    @Test
+    @Config(application = Application::class, sdk = [36], qualifiers = "w840dp-h360dp-land-xhdpi")
+    fun fitsALowWideScreen() = showMainScreens("wide")
+
+    /** Each control has to be reachable, by scrolling at most. */
+    private fun showMainScreens(name: String) {
+        val (viewModel, drain) = openExplorer()
+        scope.launch { viewModel.jobs.collect {} }
+        viewModel.addFile("A rather long name for a report about the year.pdf", "report".toByteArray(), "application/pdf")
+        waitForJobs(viewModel, 1)
+        drain()
+        waitForText("A rather long name")
+        screenshot("$name-explorer")
+        compose.onNodeWithText("A rather long name", substring = true).performClick()
+        waitForText(app.getString(R.string.download))
+        compose.onNodeWithText(app.getString(R.string.download)).performScrollTo().assertIsDisplayed()
+        screenshot("$name-details")
     }
 
     private fun click(text: Int) = compose.onNodeWithText(app.getString(text)).performClick()
@@ -581,23 +596,6 @@ class AppTest {
     /** The one on screen. */
     private fun backupViewModel(): BackupViewModel = lastBackupViewModel!!
 
-    private class FakeAuth : AuthGateway {
-        override val state = MutableStateFlow<AuthState>(AuthState.Initializing)
-        var phone = ""
-
-        override suspend fun submitPhoneNumber(phoneNumber: String) {
-            phone = phoneNumber
-            throw AuthException("That phone number is not valid.")
-        }
-
-        override suspend fun submitCode(code: String) = Unit
-        override suspend fun submitPassword(password: String) = Unit
-        override suspend fun submitEmailAddress(address: String) = Unit
-        override suspend fun submitEmailCode(code: String) = Unit
-        override suspend fun requestQrSignIn() = Unit
-        override suspend fun signOut() = Unit
-    }
-
     /** Serves files from the cache directory. */
     class TestProvider : ContentProvider() {
         override fun onCreate() = true
@@ -668,50 +666,5 @@ class AppTest {
         var vaultViewModel: VaultViewModel? = null
         var lastBackupViewModel: BackupViewModel? = null
         val types = mutableMapOf<Uri, String>()
-    }
-
-    private class MemoryProvider(private val cache: File) : StorageProvider {
-        private val stored = linkedMapOf<RemoteRef, Pair<String, ByteArray?>>()
-        private var nextId = 1
-        override val id = "memory"
-        override val maxObjectBytes = 1_000_000L
-        /** Objects with content. */
-        val size get() = stored.values.count { it.second != null }
-
-        override suspend fun connect(knownContainer: suspend (String) -> String?) = StorageContainer("me", "box")
-
-        override suspend fun upload(
-            containerRef: String,
-            file: Path,
-            manifest: Manifest,
-            preview: Path?,
-            onProgress: suspend (Long) -> Unit,
-        ): RemoteRef = put(manifest, file.toFile().readBytes())
-
-        override suspend fun publish(containerRef: String, manifest: Manifest) = put(manifest, null)
-
-        fun put(manifest: Manifest, content: ByteArray?) = RemoteRef("${nextId++}").also {
-            stored[it] = ManifestCodec.encode(manifest) to content
-        }
-
-        override suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path =
-            File(cache, ref.value).apply {
-                writeBytes((stored[ref] ?: throw StorageException.NotFound("gone")).second!!)
-            }.toOkioPath()
-
-        override suspend fun releaseDownload(ref: RemoteRef) = Unit
-        override suspend fun exists(ref: RemoteRef) = ref in stored
-        override suspend fun preview(ref: RemoteRef): Path? = null
-        override suspend fun delete(ref: RemoteRef) {
-            stored.remove(ref)
-        }
-        override fun changes(containerRef: String) = emptyFlow<Unit>()
-
-        override fun enumerate(containerRef: String, after: RemoteRef?) = flow {
-            val newer = stored.toList().reversed().filter { (ref, _) -> after == null || ref.value.toInt() > after.value.toInt() }
-            for ((ref, value) in newer) {
-                emit(RemoteEntry(ref, ManifestCodec.decode(value.first)!!, Clock.System.now()))
-            }
-        }
     }
 }

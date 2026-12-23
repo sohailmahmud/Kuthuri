@@ -38,9 +38,9 @@ class FakeCloud(private val clock: Clock) {
     }
 }
 
-class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : StorageProvider {
+internal class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem, private val life: Life = Life()) : StorageProvider {
     override val id = "fake"
-    override val maxObjectBytes = 1_000L
+    override var maxObjectBytes = 1_000L
 
     var uploads = 0
 
@@ -62,6 +62,7 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
         preview: Path?,
         onProgress: suspend (Long) -> Unit,
     ): RemoteRef {
+        life.step()
         uploads++
         beforeUpload(uploads)
         onProgress(1)
@@ -70,6 +71,7 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
             fs.read(file) { readByteString() },
             preview?.let { path -> fs.read(path) { readByteString() } },
         )
+        life.step()
         afterUpload()
         return ref
     }
@@ -82,8 +84,12 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
     var downloads = 0
 
     override suspend fun publish(containerRef: String, manifest: Manifest): RemoteRef {
+        life.step()
         beforePublish(manifest)
-        return cloud.put(manifest, null).also { afterPublish(manifest) }
+        return cloud.put(manifest, null).also {
+            life.step()
+            afterPublish(manifest)
+        }
     }
 
     override suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path {
@@ -118,19 +124,25 @@ class FakeProvider(private val cloud: FakeCloud, private val fs: FileSystem) : S
     var beforeDelete: () -> Unit = {}
 
     override suspend fun delete(ref: RemoteRef) {
+        life.step()
         beforeDelete()
         cloud.messages.removeAll { it.ref == ref }
+        life.step()
     }
+
+    var beforeEnumerate: () -> Unit = {}
 
     /** Entries read, to tell a partial read from a complete one. */
     var read = 0
 
     override fun enumerate(containerRef: String, after: RemoteRef?): Flow<RemoteEntry> = flow {
+        beforeEnumerate()
         fun RemoteRef.number() = value.substringAfter(':').toInt()
         val newer = cloud.messages.filter { after == null || it.ref.number() > after.number() }
         newer.reversed().forEachIndexed { i, m ->
             if (i == enumerateFailsAfter) throw StorageException.Transient("connection lost")
             read++
+            life.step()
             emit(RemoteEntry(m.ref, ManifestCodec.decode(m.text)!!, m.at))
         }
     }

@@ -57,6 +57,8 @@
   to a single file.
 - **Statistics of transfers start with this version,** and count only this device. What is stored remotely is an estimate
   from the local index.
+- **The storage channel must be private.** Anyone else in it could read every file, or add records that this app would trust.
+  The app stops with an explanation and does not make a new channel, which would look like losing everything.
 - **An import is a backup that runs once,** into `Imports/<name>`. It can be interrupted, continues without sending
   anything twice, and reports each file that failed. Photos that a backup already stored are stored again as entries in
   the library, so that albums stay complete, but their content is not uploaded a second time.
@@ -77,11 +79,13 @@
   Removing old ones needs a deletion record that other devices do not take for a deleted file.
 - **TDLib binary.** It comes from the third-party `tdlibx` package on JitPack. That code handles the user's whole
   Telegram session, so release builds should use a binary built from Telegram's source.
-- **Local index encryption.** The index is protected only by the app sandbox. The blueprint asks for encrypted
-  sensitive metadata.
+- **Local index encryption.** The index is protected by the app sandbox and by the encryption Android applies to all app
+  data. The blueprint asks for encrypted sensitive metadata. Vault details already are. For the rest it would take a
+  bundled SQLite with encryption, which adds several megabytes and has to be tested on phones.
 - **Foreground time limit.** Android 15 and later limit `dataSync` foreground services to 6 hours a day. A long
   backup is then stopped and continues later. Scheduled runs usually may not start one at all and get about ten minutes
   at a time, so a file that takes longer needs "Back up now" with the app open. User-initiated data transfer jobs could
   help.
 - **Google Play's photo policy.** Reading the whole photo library has to be declared, with backup as the core purpose.
-- **Telegram terms.** Using Telegram as file storage needs review against its API terms before release.
+- **Telegram terms.** Reviewed in [terms-review.md](../telegram/terms-review.md). Whether Telegram accepts an app that only stores
+  files is a question for Telegram itself.

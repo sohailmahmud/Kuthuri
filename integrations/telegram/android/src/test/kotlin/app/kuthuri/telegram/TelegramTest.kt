@@ -165,6 +165,54 @@ class TelegramTest {
     }
 
     @Test
+    fun neverStoresWhereOthersCanRead() = runTest {
+        val marker = TelegramStorageProvider.CHANNEL_MARKER
+        // Handed over by a stranger, who is still in it. It is the oldest, but must not be chosen.
+        telegram.channels += FakeTelegram.Channel(3, marker, owned = true, members = 2)
+        telegram.channels += FakeTelegram.Channel(9, marker, owned = true)
+        signIn()
+        assertEquals("-1000000000009", connect().ref)
+
+        telegram.channels.removeAll { it.id == 9L }
+        assertTrue("not private" in assertFailsWith<StorageException.Rejected> { connect() }.message!!)
+        telegram.channels[0] = FakeTelegram.Channel(3, marker, owned = true, publicName = "myfiles")
+        assertFailsWith<StorageException.Rejected> { connect() }
+        assertFailsWith<StorageException.Rejected> { provider.connect { "-1000000000003" } }
+        // It must not be replaced by a new one either, which would look like losing every file.
+        assertEquals(1, telegram.channels.size)
+    }
+
+    @Test
+    fun readingALongHistorySurvivesInterruptions() = runTest {
+        signIn()
+        val container = connect()
+        repeat(9) { provider.publish(container.ref, manifest(ManifestKind.REFERENCE)) }
+        var requests = 0
+        telegram.intercept = {
+            when {
+                it !is TdApi.GetChatHistory -> null
+                ++requests % 3 == 2 -> TdApi.Error(429, "Too Many Requests: retry after 20")
+                requests % 3 == 0 -> TdApi.Error(500, "Internal")
+                else -> null
+            }
+        }
+        assertEquals(9, provider.enumerate(container.ref).toList().size)
+        telegram.intercept = { if (it is TdApi.GetChatHistory) TdApi.Error(429, "Too Many Requests: retry after 900") else null }
+        assertFailsWith<StorageException.RateLimited> { provider.enumerate(container.ref).toList() }
+        telegram.intercept = { if (it is TdApi.GetChatHistory) TdApi.Error(500, "Internal") else null }
+        assertFailsWith<StorageException.Transient> { provider.enumerate(container.ref).toList() }
+    }
+
+    @Test
+    fun aBrokenKeyStoreIsReportedInsteadOfCrashing() = runTest {
+        val broken = TelegramSession(
+            TelegramConfig(1, "hash", directory, "test", "1", "1", "en") { throw java.security.ProviderException("no key") }, telegram,
+        )
+        broken.start(backgroundScope)
+        assertTrue("no key" in (broken.state.first { it is AuthState.Failed } as AuthState.Failed).message)
+    }
+
+    @Test
     fun storesEnumeratesAndDownloads() = runTest {
         signIn()
         val container = connect()

@@ -41,6 +41,11 @@ android {
     }
 
     testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions.unitTests.all {
+        // Each class starts several Android versions, and can do so next to the others.
+        it.maxParallelForks = 3
+        it.maxHeapSize = "1g"
+    }
 
     splits.abi {
         // TDLib is about 20 MB per architecture.
@@ -80,4 +85,6 @@ dependencies {
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.compose.ui.test)
     testImplementation(libs.robolectric)
+    testImplementation(libs.work.testing)
+    testImplementation(libs.sqldelight.android)
 }

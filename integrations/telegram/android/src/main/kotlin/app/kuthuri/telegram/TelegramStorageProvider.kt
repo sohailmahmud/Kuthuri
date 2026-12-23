@@ -11,12 +11,15 @@ import app.kuthuri.storage.StorageContainer
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.storage.Tombstone
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -39,19 +42,26 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         val td = session.connection()
         val accountKey = td.send(TdApi.GetMe()).id.toString()
         val known = knownContainer(accountKey)?.toLongOrNull()
-        val chatId = known?.takeIf { isOwnChannel(td, it) }
-            ?: findChannel(td)
-            ?: createChannel(td)
+        val chatId = known?.takeIf { isOwnChannel(td, it) } ?: findChannel(td) ?: createChannel(td)
         return StorageContainer(accountKey, chatId.toString())
     }
 
-    private suspend fun isOwnChannel(td: TdConnection, chatId: Long): Boolean = try {
-        ownedChannelId(td, td.send(TdApi.GetChat(chatId))) != null
-    } catch (_: StorageException.NotFound) {
-        false
-    } catch (_: StorageException.Rejected) {
-        false // TDLib reports an unknown chat as a bad request.
+    private suspend fun isOwnChannel(td: TdConnection, chatId: Long): Boolean {
+        val supergroupId = try {
+            ownedChannelId(td, td.send(TdApi.GetChat(chatId)))
+        } catch (_: StorageException.NotFound) {
+            null
+        } catch (_: StorageException.Rejected) {
+            null // TDLib reports an unknown chat as a bad request.
+        } ?: return false
+        if (!isPrivate(td, supergroupId)) throw StorageException.Rejected(NOT_PRIVATE)
+        return true
     }
+
+    /** Whether only the user can read the channel. Anyone else in it could also have been given the right to post. */
+    private suspend fun isPrivate(td: TdConnection, supergroupId: Long): Boolean =
+        td.send(TdApi.GetSupergroup(supergroupId)).usernames?.activeUsernames.isNullOrEmpty() &&
+            td.send(TdApi.GetSupergroupFullInfo(supergroupId)).memberCount <= 1
 
     /** Returns the supergroup id if the signed-in user owns [chat] and it is a channel. */
     private suspend fun ownedChannelId(td: TdConnection, chat: TdApi.Chat): Long? {
@@ -63,18 +73,22 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
 
     /**
      * Finds a channel made by another installation. It is recognised by the marker in its description, so renaming
-     * it is harmless. If there are several, every device picks the same one: the oldest.
+     * it is harmless. If there are several, every device picks the same one: the oldest that nobody else can read.
+     * Telegram lets people hand over a channel of their own making, and that must not become the user's storage.
      */
     private suspend fun findChannel(td: TdConnection): Long? {
         val matches = mutableListOf<Pair<Long, Long>>()
+        var shared = false
         for (list in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
             loadAllChats(td, list)
             for (chatId in td.send(TdApi.GetChats(list, Int.MAX_VALUE)).chatIds) {
                 val supergroupId = ownedChannelId(td, td.send(TdApi.GetChat(chatId))) ?: continue
                 val info = td.send(TdApi.GetSupergroupFullInfo(supergroupId))
-                if (CHANNEL_MARKER in info.description) matches += supergroupId to chatId
+                if (CHANNEL_MARKER !in info.description) continue
+                if (isPrivate(td, supergroupId)) matches += supergroupId to chatId else shared = true
             }
         }
+        if (matches.isEmpty() && shared) throw StorageException.Rejected(NOT_PRIVATE)
         return matches.minByOrNull { it.first }?.second
     }
 
@@ -270,14 +284,29 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
         var from = 0L
         while (true) {
             // TDLib may return fewer messages than asked for; only an empty page marks the end.
-            val page = td.send(TdApi.GetChatHistory(containerRef.toLong(), from, 0, 100, false)).messages
+            val page = history(td, containerRef.toLong(), from)
             if (page.isEmpty()) break
             for (message in page.filterNotNull()) {
                 if (message.id <= last) return@flow
                 message.toEntry()?.let { emit(it) }
             }
-            from = page.last { it != null }.id
+            from = page.last { it != null }!!.id
         }
+    }
+
+    /** Waits out short interruptions, because the caller would have to read everything from the start again. */
+    private suspend fun history(td: TdConnection, chatId: Long, from: Long): Array<TdApi.Message?> {
+        repeat(PAGE_RETRIES) { attempt ->
+            try {
+                return td.send(TdApi.GetChatHistory(chatId, from, 0, 100, false)).messages
+            } catch (e: StorageException.RateLimited) {
+                if (e.retryAfter > MAX_PAGE_WAIT) throw e
+                delay(e.retryAfter)
+            } catch (_: StorageException.Transient) {
+                delay(2.seconds * (attempt + 1))
+            }
+        }
+        return td.send(TdApi.GetChatHistory(chatId, from, 0, 100, false)).messages
     }
 
     private fun TdApi.Message.toEntry(): RemoteEntry? {
@@ -314,5 +343,9 @@ class TelegramStorageProvider(private val session: TelegramSession) : StoragePro
 
     internal companion object {
         const val CHANNEL_MARKER = "kuthuri-storage-v1"
+        const val NOT_PRIVATE = "Your storage channel in Telegram is not private: it has a public link or other " +
+            "members. In the Telegram app, open the channel, remove them, and then try again."
+        const val PAGE_RETRIES = 4
+        val MAX_PAGE_WAIT = 1.minutes
     }
 }

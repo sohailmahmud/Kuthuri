@@ -1,5 +1,12 @@
 plugins { id("kuthuri.multiplatform") }
 
+tasks.withType<Test>().configureEach {
+    // What many phones allow an app, so that code which holds too much in memory fails here first.
+    maxHeapSize = "256m"
+    // Optional: moves files of the largest size Telegram takes, which needs about 5 GB of temporary space.
+    systemProperty("kuthuri.largeFiles", providers.gradleProperty("kuthuri.largeFiles").getOrElse("false"))
+}
+
 kotlin {
     sourceSets {
         commonMain.dependencies {

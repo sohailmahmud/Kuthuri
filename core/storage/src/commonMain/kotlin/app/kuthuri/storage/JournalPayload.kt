@@ -3,9 +3,12 @@ package app.kuthuri.storage
 import app.kuthuri.domain.Change
 import app.kuthuri.domain.DeviceId
 import kotlin.uuid.Uuid
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.okio.decodeFromBufferedSource
+import kotlinx.serialization.json.okio.encodeToBufferedSink
 import okio.Buffer
 import okio.ByteString
 import okio.GzipSink
@@ -17,7 +20,8 @@ import okio.use
 /** What a [JournalRecord] carries. [checkpoint] says which entries of each device a snapshot covers. */
 data class JournalPayload(val changes: List<Change>, val checkpoint: Map<DeviceId, Long> = emptyMap())
 
-/** Compressed JSON. */
+/** Compressed JSON, read and written as a stream: a snapshot of a large library is tens of megabytes. */
+@OptIn(ExperimentalSerializationApi::class)
 object JournalPayloadCodec {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -45,14 +49,13 @@ object JournalPayloadCodec {
             payload.checkpoint.mapKeys { it.key.value }.takeIf { it.isNotEmpty() },
         )
         val out = Buffer()
-        GzipSink(out).buffer().use { it.writeUtf8(json.encodeToString(Wire.serializer(), wire)) }
+        GzipSink(out).buffer().use { json.encodeToBufferedSink(Wire.serializer(), wire, it) }
         return out.readByteString()
     }
 
     /** Returns null for damaged data. Properties this version does not know are kept, for the versions that do. */
     fun decode(bytes: ByteString): JournalPayload? = try {
-        val text = GzipSource(Buffer().write(bytes)).buffer().use { it.readUtf8() }
-        val wire = json.decodeFromString(Wire.serializer(), text)
+        val wire = GzipSource(Buffer().write(bytes)).buffer().use { json.decodeFromBufferedSource(Wire.serializer(), it) }
         JournalPayload(
             wire.changes.map {
                 require(it.stamp in 0..MAX_STAMP && it.property.isNotEmpty())

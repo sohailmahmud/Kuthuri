@@ -7,6 +7,7 @@ import app.kuthuri.domain.FileId
 import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.MediaInfo
 import app.kuthuri.domain.VersionId
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,7 +20,10 @@ import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
+import okio.GzipSink
 import okio.SYSTEM
+import okio.buffer
+import okio.use
 
 class StorageTest {
     private fun manifest(name: String) = ObjectManifest(
@@ -121,6 +125,42 @@ class StorageTest {
             good.replace("\"s\":2000000000", "\"s\":-1"),
         )) {
             assertNull(ManifestCodec.decode(bad), bad)
+        }
+    }
+
+    /** Whatever is in the channel, reading it must not stop the app: it would fail again at every start. */
+    @Test
+    fun randomDamageNeverThrows() {
+        val random = Random(7)
+        val device = DeviceId("33333333-3333-4333-8333-333333333333")
+        val texts = listOf(
+            ManifestCodec.encode(manifest("a.txt")),
+            ManifestCodec.encode(Tombstone(manifest("a").version.fileId, setOf(manifest("a").version.id), Instant.fromEpochMilliseconds(5), device)),
+            ManifestCodec.encode(JournalRecord(device, 5, JournalRecord.Body.Inline("abc".encodeUtf8()))),
+        )
+        val pieces = listOf("null", "-1", "9".repeat(30), "1e400", "[", "{", "\"", "\\ud800", "\u0000", "true", "[".repeat(3_000), "0")
+        repeat(30_000) {
+            val text = StringBuilder(texts[it % texts.size])
+            repeat(random.nextInt(1, 4)) {
+                val at = random.nextInt(9, text.length)
+                val end = minOf(text.length, at + random.nextInt(0, 12))
+                text.setRange(at, end, if (random.nextBoolean()) pieces.random(random) else random.nextInt(32, 127).toChar().toString())
+            }
+            ManifestCodec.decode(text.toString())
+        }
+
+        val change = Change(manifest("a").version.fileId.value, "f.name", "name", 5, device)
+        val payload = JournalPayloadCodec.encode(JournalPayload(List(20) { change.copy(stamp = it.toLong()) })).toByteArray()
+        repeat(20_000) {
+            val damaged = payload.copyOf(if (it % 4 == 0) random.nextInt(payload.size) else payload.size)
+            repeat(random.nextInt(0, 4)) { if (damaged.isNotEmpty()) damaged[random.nextInt(damaged.size)] = random.nextInt().toByte() }
+            JournalPayloadCodec.decode(damaged.toByteString())
+        }
+        // Text that is damaged but compressed correctly, which the checksum lets through.
+        for (piece in pieces + listOf("{}", "{\"c\":[{}]}", "{\"c\":[],\"q\":{\"x\":1}}", "")) {
+            val out = Buffer()
+            GzipSink(out).buffer().use { it.writeUtf8(piece) }
+            assertNull(JournalPayloadCodec.decode(out.readByteString()), piece)
         }
     }
 

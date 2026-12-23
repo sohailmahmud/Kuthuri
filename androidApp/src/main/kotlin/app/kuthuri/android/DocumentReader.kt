@@ -16,10 +16,12 @@ class DocumentReader(private val context: Context) {
     suspend fun describe(uri: Uri): UploadSource = withContext(Dispatchers.IO) {
         var name: String? = null
         var modified: Long? = null
+        var size = 0L
         // No projection: providers may reject columns they do not know.
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = cursor.getString(it) }
+                cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !cursor.isNull(it) }?.let { size = cursor.getLong(it) }
                 cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
                     .takeIf { it >= 0 && !cursor.isNull(it) }?.let { modified = cursor.getLong(it) }
             }
@@ -28,6 +30,7 @@ class DocumentReader(private val context: Context) {
             name = name ?: uri.lastPathSegment ?: "file",
             mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream",
             modifiedAt = modified?.takeIf { it > 0 }?.let(Instant::fromEpochMilliseconds),
+            sizeBytes = size,
             open = { context.contentResolver.openInputStream(uri)?.source() ?: throw FileNotFoundException() },
         )
     }

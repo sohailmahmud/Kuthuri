@@ -5,7 +5,9 @@ import org.drinkless.tdlib.TdApi
 
 /** Scripted TDLib with just enough behaviour for one account: channels, messages and the sign-in state machine. */
 internal class FakeTelegram : TdClientFactory {
-    class Channel(val id: Long, val description: String, val owned: Boolean) {
+    class Channel(
+        val id: Long, val description: String, val owned: Boolean, val members: Int = 1, val publicName: String? = null,
+    ) {
         val chatId get() = -1_000_000_000_000 - id
     }
 
@@ -85,6 +87,8 @@ internal class FakeTelegram : TdClientFactory {
         is TdApi.GetChat -> channels.find { it.chatId == request.chatId }?.let { chat(it) }
             ?: TdApi.Error(400, "Chat not found")
         is TdApi.GetSupergroup -> TdApi.Supergroup().apply {
+            usernames = channels.first { it.id == request.supergroupId }.publicName
+                ?.let { TdApi.Usernames().apply { activeUsernames = arrayOf(it) } }
             status = if (channels.first { it.id == request.supergroupId }.owned) {
                 TdApi.ChatMemberStatusCreator()
             } else {
@@ -93,6 +97,7 @@ internal class FakeTelegram : TdClientFactory {
         }
         is TdApi.GetSupergroupFullInfo -> TdApi.SupergroupFullInfo().apply {
             description = channels.first { it.id == request.supergroupId }.description
+            memberCount = channels.first { it.id == request.supergroupId }.members
         }
         is TdApi.CreateNewSupergroupChat ->
             chat(Channel(500, request.description, owned = true).also { channels += it })

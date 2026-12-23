@@ -91,6 +91,7 @@ class BackupEngine(
         val onProgress: suspend (BackupRun) -> Unit,
     ) {
         private val problems = mutableListOf<String>()
+        private var lacksSpace = false
         private val folders = mutableMapOf<Pair<BackupSource, String>, FolderId>()
 
         suspend fun run(): DrainResult {
@@ -132,7 +133,7 @@ class BackupEngine(
                 // More likely the connection than the files. Trying them all would use up their attempts.
                 if (failuresInARow >= MAX_FAILURES_IN_A_ROW) return DrainResult.RetryLater(RETRY)
             }
-            return DrainResult.Finished
+            return if (lacksSpace) DrainResult.RetryLater(RETRY) else DrainResult.Finished
         }
 
         /** Sends what an interrupted run had staged. */
@@ -186,13 +187,18 @@ class BackupEngine(
             }
             val replaces = found.item?.fileId?.let { library.findFile(account.id, it) }
             val stored = found.item?.versionId?.let { index.findVersion(account.id, it) }
-            val source = UploadSource(file.name, file.mimeType, file.modifiedAt, open = file.open)
+            val source = UploadSource(file.name, file.mimeType, file.modifiedAt, sizeBytes = file.sizeBytes, open = file.open)
             return try {
                 val folder = if (replaces == null) folder(found.source, file.folders) else null
                 transfers.enqueueUpload(account.id, source, folder, replaces, BackupUpload(found.id, stored))
                 true
             } catch (e: StorageException.Rejected) {
                 fail(found, e.message.orEmpty(), isPermanent = true)
+            } catch (e: LowSpaceException) {
+                // Does not use up an attempt. A smaller file may still fit.
+                problems += e.message.orEmpty()
+                lacksSpace = true
+                false
             } catch (e: IOException) {
                 fail(found, e.message ?: "Could not read the file", isPermanent = false)
             }

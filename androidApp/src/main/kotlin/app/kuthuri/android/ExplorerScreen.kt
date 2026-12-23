@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,6 +51,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kuthuri.domain.FileCategory
 import app.kuthuri.domain.FileSort
@@ -119,7 +121,8 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
                             selected = state.tab == tab,
                             onClick = { viewModel.open(tab) },
                             icon = { Icon(painterResource(icon), contentDescription = null) },
-                            label = { Text(stringResource(label)) },
+                            // Large text would otherwise break the words, or push the icons out.
+                            label = { Text(stringResource(label), maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, 12.sp)) },
                         )
                     }
                 }

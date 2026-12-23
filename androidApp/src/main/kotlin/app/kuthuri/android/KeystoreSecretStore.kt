@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.core.content.edit
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,7 +28,11 @@ class KeystoreSecretStore(context: Context) {
             try {
                 return decrypt(name, Base64.decode(stored, Base64.NO_WRAP))
             } catch (_: GeneralSecurityException) {
-                // Fall through to replace it.
+                discardKey()
+            } catch (_: ProviderException) {
+                discardKey() // How the Keystore reports some of its own failures.
+            } catch (_: IllegalArgumentException) {
+                // The stored value is damaged, and the key is not.
             }
         }
         val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -51,6 +56,9 @@ class KeystoreSecretStore(context: Context) {
         }
         return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
     }
+
+    /** Android can keep the entry of a key that no longer works, and asking for it would fail each time. */
+    private fun discardKey() = KeyStore.getInstance(PROVIDER).apply { load(null) }.deleteEntry(ALIAS)
 
     private fun wrappingKey(): SecretKey {
         val keyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }

@@ -42,6 +42,9 @@ internal class TdConnection(factory: TdClientFactory, private val onAuthState: (
         }
     }
 
+    /** For requests whose outcome does not matter. */
+    fun request(request: TdApi.Function<*>) = client.send(request) {}
+
     /**
      * Runs [block] with every update from this point on. Subscribe before sending a request whose outcome is an
      * update: it can arrive ahead of the request's own result. The channel fails if the session ends.

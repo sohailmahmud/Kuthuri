@@ -53,3 +53,10 @@ spare account.
     in the right months. Force-stop the app halfway: the import continues and sends nothing twice.
 31. **Telegram chat:** export a chat from Telegram Desktop as JSON with files, and import its folder. Files have their
     original names and dates.
+32. **Full phone:** fill the storage until less than 100 MB is left. Adding a file and downloading one are refused with a clear
+    message, and a backup says that space is missing. Make room, and all of it works again.
+33. **Shared channel:** in the Telegram app, give the storage channel a public link and restart Kuthuri. It refuses and explains.
+    Remove the link and choose Retry: all files are there.
+34. **Largest file:** store and restore a file of just under 2 GB. One slightly over is refused.
+35. **Update:** install an older build, add files, folders and a backup, then install the new one over it. All are still there.
+36. **Large text:** choose the largest font and display size in the system settings. Every button can be reached and read.

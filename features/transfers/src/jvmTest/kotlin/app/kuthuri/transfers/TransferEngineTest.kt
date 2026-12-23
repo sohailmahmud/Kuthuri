@@ -23,7 +23,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import okio.Buffer
 import okio.Path.Companion.toPath
+import okio.Source
+import okio.Timeout
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TransferEngineTest {
@@ -230,6 +233,56 @@ class TransferEngineTest {
         a.fs.createDirectories("/staging/orphan".toPath())
         a.engine.drain(a.account())
         assertEquals(1, a.stagedCount())
+    }
+
+    @Test
+    fun aFullDeviceRefusesFilesAndKeepsWorking() = test { cloud ->
+        val a = Device(this, cloud)
+        a.upload("a.txt", "a")
+        a.freeBytes = 1_000
+        assertFailsWith<LowSpaceException> { a.add("b.txt", "b") }
+        val job = a.restore(a.files().single())
+        assertEquals(TransferState.FAILED, a.job(job).state)
+        assertEquals(0, a.provider.downloads)
+        assertEquals(0, a.stagedCount())
+        a.freeBytes = Long.MAX_VALUE
+        a.engine.retry(job)
+        a.engine.drain(a.account())
+        assertEquals("a", a.restoredText(job))
+    }
+
+    @Test
+    fun aFileFarTooLargeIsNotCopiedWhole() = test { cloud ->
+        val a = Device(this, cloud)
+        var read = 0L
+        val endless = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                sink.write(ByteArray(byteCount.toInt()))
+                read += byteCount
+                return byteCount
+            }
+            override fun timeout() = Timeout.NONE
+            override fun close() = Unit
+        }
+        assertFailsWith<StorageException.Rejected> {
+            a.engine.enqueueUpload(a.account().id, UploadSource("endless", "text/plain", null) { endless })
+        }
+        assertTrue(read < 100_000)
+        assertEquals(0, a.stagedCount())
+    }
+
+    @Test
+    fun theCoordinatorReportsAnIndexItCannotUse() = test { cloud ->
+        val a = Device(this, cloud)
+        val auth = FakeAuth()
+        val coordinator = StorageCoordinator(auth, a.provider, a.store, a.sync, a.clock)
+        coordinator.start(backgroundScope)
+        a.provider.beforeEnumerate = { throw IllegalStateException("database or disk is full") }
+        auth.state.value = AuthState.Ready
+        assertEquals("database or disk is full", (coordinator.status.first { it is StorageStatus.Failed } as StorageStatus.Failed).message)
+        a.provider.beforeEnumerate = {}
+        coordinator.retry()
+        coordinator.status.first { it is StorageStatus.Ready }
     }
 
     @Test

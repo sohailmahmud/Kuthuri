@@ -39,6 +39,10 @@ Needs JDK 21 and Android SDK platforms 37.0 and 37.1.
 
 These need no device or account. `NativeTdlibTest` is skipped unless given a desktop build of TDLib, and
 [docs/development/manual-test.md](docs/development/manual-test.md) covers what needs a real account.
+The screen tests download an Android system image for each version they cover, about 600 MB in all.
+
+[Hardening](docs/development/hardening.md) says what was tested before release and what is left, and
+[the terms review](docs/telegram/terms-review.md) what Telegram allows.
 
 Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 

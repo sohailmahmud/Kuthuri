@@ -7,6 +7,8 @@ import app.kuthuri.storage.StorageException
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -91,6 +93,8 @@ class TelegramSession internal constructor(
                 sessionWasRevoked = false
                 signOutRequested = false
                 mutableState.value = AuthState.Ready
+                // Clears downloads that a crash left in TDLib's cache.
+                connection.request(TdApi.SetOption("use_storage_optimizer", TdApi.OptionValueBoolean(true)))
             }
             is TdApi.AuthorizationStateLoggingOut -> {
                 sessionWasRevoked = !signOutRequested
@@ -109,10 +113,17 @@ class TelegramSession internal constructor(
     }
 
     private suspend fun configure(connection: TdConnection) {
+        val key = try {
+            config.databaseKey()
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            mutableState.value = AuthState.Failed("This device's key store does not work: ${e.message}")
+            return
+        }
         val parameters = TdApi.SetTdlibParameters().apply {
             databaseDirectory = File(config.directory, "db").path
             filesDirectory = File(config.directory, "files").path
-            databaseEncryptionKey = config.databaseKey()
+            databaseEncryptionKey = key
             // Remembers partial transfers across restarts.
             useFileDatabase = true
             useChatInfoDatabase = true

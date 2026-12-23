@@ -61,8 +61,8 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.binds
 import org.koin.dsl.module
 
-val hasTelegramCredentials: Boolean
-    get() = BuildConfig.TELEGRAM_API_ID != 0 && BuildConfig.TELEGRAM_API_HASH.isNotEmpty()
+/** Only tests, which do not reach Telegram, change this. */
+internal var hasTelegramCredentials = BuildConfig.TELEGRAM_API_ID != 0 && BuildConfig.TELEGRAM_API_HASH.isNotEmpty()
 
 class KuthuriApp : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -154,6 +154,7 @@ internal val appModule = module {
             deviceName = deviceName(),
             clock = get(),
             io = Dispatchers.IO,
+            freeBytes = { androidContext().noBackupFilesDir.usableSpace },
         )
     }
     single<BackupStore> { SqlBackupStore(get(), Dispatchers.IO) }

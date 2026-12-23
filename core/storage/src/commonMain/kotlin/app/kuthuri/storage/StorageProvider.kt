@@ -45,7 +45,7 @@ interface StorageProvider {
     /** Fetches content into the provider's cache, resuming a partial download when possible. */
     suspend fun download(ref: RemoteRef, onProgress: suspend (Long) -> Unit): Path
 
-    /** Drops the cached copy made by [download]. */
+    /** Drops the cached copy made by [download]. The caller may have moved it away. */
     suspend fun releaseDownload(ref: RemoteRef)
 
     /** Fetches the object's preview image into the provider's cache, or returns null if it has none. */

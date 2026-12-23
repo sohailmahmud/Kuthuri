@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import app.kuthuri.domain.MediaInfo
 import app.kuthuri.transfers.MediaInspector
@@ -34,6 +35,8 @@ class AndroidMediaInspector : MediaInspector {
         null
     } catch (_: RuntimeException) {
         null // MediaMetadataRetriever reports damaged files with assorted unchecked exceptions.
+    } catch (_: OutOfMemoryError) {
+        null // A crash here would come back each time the same backup runs.
     }
 
     private fun inspectImage(file: File, preview: File): MediaInfo? {
@@ -77,7 +80,7 @@ class AndroidMediaInspector : MediaInspector {
         try {
             retriever.setDataSource(file.path)
             fun number(key: Int) = retriever.extractMetadata(key)?.toLongOrNull()
-            retriever.getFrameAtTime(-1)?.let { writePreview(it, 0, false, preview) }
+            firstFrame(retriever)?.let { writePreview(it, 0, false, preview) }
             val sideways = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0) % 180 != 0L
             val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toInt()
             val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toInt()
@@ -90,6 +93,14 @@ class AndroidMediaInspector : MediaInspector {
             retriever.release()
         }
     }
+
+    /** One frame of an 8K video takes over 100 MB at full size. */
+    private fun firstFrame(retriever: MediaMetadataRetriever): Bitmap? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, PREVIEW_SIZE, PREVIEW_SIZE)
+        } else {
+            retriever.getFrameAtTime(-1)
+        }
 
     private fun writePreview(source: Bitmap, rotation: Int, flipped: Boolean, target: File) {
         val scale = minOf(1f, PREVIEW_SIZE.toFloat() / max(source.width, source.height))

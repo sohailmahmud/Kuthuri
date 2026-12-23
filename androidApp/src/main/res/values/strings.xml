@@ -10,7 +10,7 @@
     <string name="missing_credentials">This build has no Telegram API credentials. Add telegram.apiId and telegram.apiHash to local.properties and rebuild. The README explains how to get them.</string>
 
     <string name="sign_in_title">Sign in with Telegram</string>
-    <string name="sign_in_disclosure">Your files are kept in a private channel in your own Telegram account. They are not end-to-end encrypted: Telegram can technically read them. Kuthuri has no server of its own.</string>
+    <string name="sign_in_disclosure">Kuthuri uses the Telegram API and needs a Telegram account. It is an independent app, not made by Telegram.\n\nYour files are kept in a private channel in your own Telegram account. They are not end-to-end encrypted: Telegram can technically read them. Kuthuri has no server of its own.</string>
     <string name="session_ended">Your Telegram session was ended, for example from another device. Sign in again to continue. Files waiting to upload are still here.</string>
     <string name="phone_number">Phone number with country code</string>
     <string name="use_qr">Sign in with a QR code</string>
