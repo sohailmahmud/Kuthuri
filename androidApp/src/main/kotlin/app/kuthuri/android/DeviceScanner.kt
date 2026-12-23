@@ -19,6 +19,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import app.kuthuri.domain.BackupSource
 import app.kuthuri.domain.SourceKind
+import app.kuthuri.imports.ChannelFileHandle
 import app.kuthuri.imports.ExportReader
 import app.kuthuri.imports.ZipArchive
 import app.kuthuri.transfers.SourceFile
@@ -130,7 +131,7 @@ class DeviceScanner(private val context: Context) : SourceScanner {
             val archive = try {
                 val file = resolver.openFileDescriptor(Uri.parse(uri), "r") ?: unavailable(R.string.zip_missing)
                 val channel = ParcelFileDescriptor.AutoCloseInputStream(file).channel
-                ZipArchive(channel) { name ->
+                ZipArchive(ChannelFileHandle(channel)) { name ->
                     val extension = name.substringAfterLast('.', "").lowercase()
                     MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: UNKNOWN_TYPE
                 }

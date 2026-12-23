@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.Path.Companion.toOkioPath
 import org.drinkless.tdlib.TdApi
 import org.junit.Assume.assumeTrue
 
@@ -46,7 +47,7 @@ class NativeTdlibTest {
             }
         }
         val session = TelegramSession(
-            TelegramConfig(1, "0".repeat(32), directory, "test", "1", "1", "en") { key },
+            TelegramConfig(1, "0".repeat(32), directory.toOkioPath(), "test", "1", "1", "en") { key },
             factory,
         )
         session.start(scope)

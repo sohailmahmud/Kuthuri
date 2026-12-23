@@ -9,3 +9,9 @@ local.properties
 *.keystore
 tools/tdlib/repository/
 *.p12
+
+# iOS: generated, or built by tools/tdlib/build-ios.sh
+iosApp/*.xcodeproj/
+iosApp/Frameworks/
+iosApp/Sources/Info.plist
+iosApp/Local.xcconfig

@@ -107,7 +107,7 @@ class ImportTest {
         }
     }.toByteArray()
 
-    private fun open(file: File) = ZipArchive(FileInputStream(file).channel) { "type of $it" }
+    private fun open(file: File) = ZipArchive(ChannelFileHandle(FileInputStream(file).channel)) { "type of $it" }
 
     private fun open(bytes: ByteArray) = open(File.createTempFile("test", ".zip").apply {
         deleteOnExit()
@@ -213,7 +213,7 @@ with zipfile.ZipFile(sys.argv[1] + '/lzma.zip', 'w', zipfile.ZIP_LZMA) as z: z.w
                 repeat(random.nextInt(1, 5)) { if (bytes.isNotEmpty()) bytes[random.nextInt(bytes.size)] = random.nextInt().toByte() }
                 val file = File(directory, "x.zip").apply { writeBytes(bytes) }
                 try {
-                    ZipArchive(FileInputStream(file).channel) { "x/y" }.use { archive ->
+                    ZipArchive(ChannelFileHandle(FileInputStream(file).channel)) { "x/y" }.use { archive ->
                         for (source in ExportReader().read(archive.files(""))) {
                             assertEquals(emptyList(), source.folders.filter { it == ".." })
                             source.open().buffer().use { it.request(10_000_000) }

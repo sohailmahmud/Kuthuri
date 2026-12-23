@@ -34,9 +34,12 @@ include(
     ":core:domain",
     ":core:security",
     ":core:storage",
+    ":core:testing",
     ":core:database",
     ":features:imports",
     ":features:transfers",
     ":features:vault",
     ":integrations:telegram:android",
+    ":integrations:telegram:ios",
+    ":shared",
 )

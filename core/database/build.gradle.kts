@@ -11,11 +11,16 @@ kotlin {
             implementation(libs.sqldelight.coroutines)
         }
         androidMain.dependencies { implementation(libs.sqldelight.android) }
-        jvmTest.dependencies {
+        nativeMain.dependencies {
+            implementation(libs.sqldelight.native)
+            implementation(libs.okio)
+        }
+        commonTest.dependencies {
+            implementation(projects.core.testing)
             implementation(libs.kotlin.test)
             implementation(libs.coroutines.test)
-            implementation(libs.sqldelight.jvm)
         }
+        jvmTest.dependencies { implementation(libs.sqldelight.jvm) }
     }
 }
 

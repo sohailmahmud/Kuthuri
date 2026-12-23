@@ -18,6 +18,11 @@ kotlin {
     if (providers.gradleProperty("kuthuri.ios").orNull.toBoolean()) {
         iosArm64()
         iosSimulatorArm64()
+        // Not shipped. Runs the shared tests as native code, the way iOS does, on machines other than a Mac.
+        linuxX64 {
+            // SQLite is part of iOS. Linux needs libsqlite3-dev, made for a newer C library than Kotlin's.
+            binaries.all { linkerOpts("-L/usr/lib/x86_64-linux-gnu", "-lsqlite3", "--allow-shlib-undefined") }
+        }
     }
 
     compilerOptions { allWarningsAsErrors = true }

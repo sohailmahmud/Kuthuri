@@ -36,7 +36,7 @@ class ExportReader(private val checkActive: () -> Unit = {}) {
     private class Dated(val file: SourceFile, val takenAt: Instant?)
 
     private fun photosTakeout(files: List<SourceFile>): List<SourceFile> {
-        val isJson = { file: SourceFile -> file.name.endsWith(".json", ignoreCase = true) && file.sizeBytes in 1..MAX_SIDECAR_BYTES }
+        val isJson = { file: SourceFile -> file.name.endsWith(".json", ignoreCase = true) && (file.sizeBytes ?: 0) in 1..MAX_SIDECAR_BYTES }
         // Everything else would be read for nothing.
         val sidecarFolders = files.filterNot(isJson).mapTo(mutableSetOf()) { it.folders }
         val sidecars = files.filter { isJson(it) && it.folders in sidecarFolders }.mapNotNull { file ->

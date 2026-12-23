@@ -10,6 +10,7 @@ kotlin {
             kotlin.srcDir("../transfers/src/testFixtures")
             dependencies {
                 implementation(projects.core.database)
+                implementation(projects.core.testing)
                 implementation(libs.kotlin.test)
                 implementation(libs.coroutines.test)
                 implementation(libs.sqldelight.jvm)

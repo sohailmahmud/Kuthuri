@@ -266,6 +266,8 @@ class TransferEngine(
 
     suspend fun retry(id: JobId) = transfers.retry(id)
 
+    internal suspend fun sizeOf(id: JobId): Long = transfers.find(id)?.version?.sizeBytes ?: 0
+
     /** Deletes a restored copy once it has been exported. */
     suspend fun discardRestored(job: TransferJob) {
         if (job.direction == TransferDirection.RESTORE) discardLocalFiles(job)

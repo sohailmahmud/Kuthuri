@@ -14,6 +14,11 @@ kotlin {
             target.configure { kotlin.srcDir("src/jvmShared/kotlin") }
             target.dependencies { implementation(libs.bouncycastle) }
         }
+        nativeMain.dependencies { implementation(libs.cryptography.core) }
+        matching { it.name == "iosMain" }.configureEach { dependencies { implementation(libs.cryptography.cryptokit) } }
+        commonTest.dependencies { implementation(libs.kotlin.test) }
+        // CryptoKit only exists on Apple's systems. Elsewhere the same code is tested with OpenSSL.
+        matching { it.name == "linuxX64Test" }.configureEach { dependencies { implementation(libs.cryptography.openssl) } }
         jvmTest.dependencies { implementation(libs.kotlin.test) }
     }
 }

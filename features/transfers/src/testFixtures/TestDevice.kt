@@ -2,7 +2,6 @@
 
 package app.kuthuri.transfers
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.kuthuri.database.KuthuriDatabase
 import app.kuthuri.database.SqlBackupStore
 import app.kuthuri.database.SqlFileLibrary
@@ -26,7 +25,8 @@ import app.kuthuri.domain.MediaInfo
 import app.kuthuri.domain.Selection
 import app.kuthuri.domain.SourceId
 import app.kuthuri.domain.FileVersion
-import java.util.Properties
+import app.kuthuri.testing.memoryDriver
+import app.kuthuri.testing.temporaryDirectory
 import kotlin.test.assertNotNull
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -40,7 +40,6 @@ import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
-import okio.Path.Companion.toOkioPath
 import okio.Path.Companion.toPath
 
 internal class TestClock(private val scope: TestScope, private val error: Duration = Duration.ZERO) : Clock {
@@ -100,6 +99,7 @@ internal data class SourceText(
     val modifiedAt: Instant = Instant.fromEpochMilliseconds(5),
     val mimeType: String = "text/plain",
     val isUnreadable: Boolean = false,
+    val hidesSize: Boolean = false,
 )
 
 /** One installation of the app. Its clock may be off by [clockError]. */
@@ -109,12 +109,9 @@ internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "te
     var freeBytes = Long.MAX_VALUE
     private val dispatcher = StandardTestDispatcher(scope.testScheduler)
     val fs: FileSystem =
-        RootedFileSystem(kotlin.io.path.createTempDirectory("kuthuri").toFile().apply { deleteOnExit() }.toOkioPath(), life)
+        RootedFileSystem(temporaryDirectory(), life)
     private val driver: SqlDriver = MortalDriver(
-        JdbcSqliteDriver(
-            JdbcSqliteDriver.IN_MEMORY,
-            Properties().apply { put("foreign_keys", "true") },
-        ).also { KuthuriDatabase.Schema.create(it) },
+        memoryDriver(KuthuriDatabase.Schema),
         life,
     )
     private val db = KuthuriDatabase(driver)
@@ -153,14 +150,16 @@ internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "te
         val files = sources[source.locator] ?: throw SourceUnavailableException("not there")
         files.map { (path, file) ->
             val parts = path.split('/')
-            SourceFile(path, parts.dropLast(1), parts.last(), file.mimeType, file.text.length.toLong(), file.modifiedAt) {
+            val size = if (file.hidesSize) null else file.text.length.toLong()
+            SourceFile(path, parts.dropLast(1), parts.last(), file.mimeType, size, file.modifiedAt) {
                 if (file.isUnreadable) throw IOException("unreadable")
                 Buffer().writeUtf8(file.text)
             }
         }
     }
     private fun newBackup() = BackupEngine(backups, library, store, engine, sync, provider, scanner, name, clock)
-    private var backup = newBackup()
+    var backup = newBackup()
+        private set
 
     fun restart() {
         life.begin()

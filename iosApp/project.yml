@@ -1,0 +1,67 @@
+# Xcode's project is generated from this file by XcodeGen, and not committed:  cd iosApp && xcodegen
+name: Kuthuri
+options:
+  bundleIdPrefix: app.kuthuri
+  deploymentTarget:
+    iOS: "16.0"
+configFiles:
+  Debug: Kuthuri.xcconfig
+  Release: Kuthuri.xcconfig
+packages:
+  # The reference implementation. Fixed by commit, because its last release is older than its package file.
+  argon2:
+    url: https://github.com/P-H-C/phc-winner-argon2
+    revision: f57e61e19229e23c4445b85494dbf7c07de721cb
+targets:
+  Kuthuri:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: argon2
+      - framework: Frameworks/TDJson.xcframework
+        embed: false
+    preBuildScripts:
+      - name: Shared code
+        basedOnDependencyAnalysis: false
+        script: cd "$SRCROOT/.." && ./gradlew -Pkuthuri.ios=true :shared:embedAndSignAppleFrameworkForXcode
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.kuthuri
+      PRODUCT_MODULE_NAME: KuthuriApp
+      MARKETING_VERSION: 0.9.0
+      CURRENT_PROJECT_VERSION: 1
+      SWIFT_VERSION: "5.0"
+      TARGETED_DEVICE_FAMILY: "1,2"
+      ENABLE_USER_SCRIPT_SANDBOXING: false
+      FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+      OTHER_LDFLAGS: $(inherited) -framework Shared -lsqlite3
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Kuthuri
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        TelegramApiId: $(TELEGRAM_API_ID)
+        TelegramApiHash: $(TELEGRAM_API_HASH)
+        UILaunchScreen: {}
+        NSPhotoLibraryUsageDescription: Kuthuri copies the photos you choose to your own Telegram account.
+        UIBackgroundModes: [fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers: [app.kuthuri.refresh, app.kuthuri.backup]
+        # Files are encrypted with standard methods. Answer the App Store's question about this before a release.
+  KuthuriTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Kuthuri
+    settings:
+      GENERATE_INFOPLIST_FILE: true
+      SWIFT_VERSION: "5.0"
+      FRAMEWORK_SEARCH_PATHS: $(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+schemes:
+  Kuthuri:
+    build:
+      targets:
+        Kuthuri: all
+    test:
+      targets: [KuthuriTests]

@@ -1,0 +1,54 @@
+# What needs a Mac: the shared code's tests in a simulator, and the iOS app around it.
+name: iOS
+
+on:
+  push:
+    paths: ['core/**', 'features/**', 'integrations/**', 'shared/**', 'iosApp/**', 'tools/tdlib/**', 'gradle/**', '**.kts', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests in the simulator
+        run: >
+          ./gradlew -Pkuthuri.ios=true --continue
+          :core:storage:iosSimulatorArm64Test :core:security:iosSimulatorArm64Test :core:database:iosSimulatorArm64Test
+          :features:transfers:iosSimulatorArm64Test :features:imports:iosSimulatorArm64Test
+          :integrations:telegram:ios:iosSimulatorArm64Test :shared:iosSimulatorArm64Test
+
+  app:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: brew install xcodegen gperf ninja
+      - uses: actions/cache@v4
+        id: tdlib
+        with:
+          path: iosApp/Frameworks
+          key: tdlib-simulator-${{ hashFiles('tools/tdlib/*.sh') }}
+      - name: TDLib
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        run: PLATFORMS=iphonesimulator tools/tdlib/build-ios.sh
+      - name: App
+        run: |
+          cd iosApp && xcodegen
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild test -project Kuthuri.xcodeproj -scheme Kuthuri -destination "id=$device" \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000

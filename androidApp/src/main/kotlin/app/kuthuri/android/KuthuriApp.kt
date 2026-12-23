@@ -115,7 +115,7 @@ internal val appModule = module {
             TelegramConfig(
                 apiId = BuildConfig.TELEGRAM_API_ID,
                 apiHash = BuildConfig.TELEGRAM_API_HASH,
-                directory = androidContext().noBackupFilesDir.resolve("tdlib"),
+                directory = androidContext().noBackupFilesDir.toOkioPath() / "tdlib",
                 deviceModel = deviceName(),
                 systemVersion = "Android ${Build.VERSION.RELEASE}",
                 appVersion = BuildConfig.VERSION_NAME,

@@ -30,7 +30,8 @@ class SourceFile(
     val folders: List<String>,
     val name: String,
     val mimeType: String,
-    val sizeBytes: Long,
+    /** Null if it cannot be known without reading the file. */
+    val sizeBytes: Long?,
     val modifiedAt: Instant?,
     val open: () -> Source,
 )
@@ -124,11 +125,11 @@ class BackupEngine(
             report(run.copy(total = run.total + found.size))
             var failuresInARow = 0
             for (next in found) {
-                if (!enqueue(next)) continue
+                val size = enqueue(next) ?: continue
                 val result = transfers.drain(account, profile.id)
                 if (result != DrainResult.Finished) return result
                 val state = store.state(next.id)
-                count(state, next.file.sizeBytes)
+                count(state, size)
                 failuresInARow = if (state == BackupItem.State.FAILED) failuresInARow + 1 else 0
                 // More likely the connection than the files. Trying them all would use up their attempts.
                 if (failuresInARow >= MAX_FAILURES_IN_A_ROW) return DrainResult.RetryLater(RETRY)
@@ -156,7 +157,7 @@ class BackupEngine(
         private suspend fun find(source: BackupSource): List<Found> {
             val matches = profile.filter.matcher()
             val files = try {
-                scanner.scan(source).filter { it.sizeBytes > 0 && matches(it.folders, it.name, it.mimeType) }
+                scanner.scan(source).filter { it.sizeBytes != 0L && matches(it.folders, it.name, it.mimeType) }
             } catch (e: SourceUnavailableException) {
                 problems += "${source.name}: ${e.message}"
                 return emptyList()
@@ -170,7 +171,7 @@ class BackupEngine(
 
         private fun isDue(found: Found): Boolean {
             val item = found.item ?: return true
-            if (item.sizeBytes != found.file.sizeBytes || item.modifiedAt != found.file.modifiedAt) return true
+            if (item.sizeBytes != (found.file.sizeBytes ?: 0) || item.modifiedAt != found.file.modifiedAt) return true
             return when (item.state) {
                 BackupItem.State.PENDING -> true
                 BackupItem.State.DONE -> item.isLost
@@ -178,36 +179,37 @@ class BackupEngine(
             }
         }
 
-        /** Returns false if there is nothing to send. */
-        private suspend fun enqueue(found: Found): Boolean {
+        /** Returns how many bytes there are to send, or null if there is nothing. */
+        private suspend fun enqueue(found: Found): Long? {
             val file = found.file
-            if (!store.markPending(found.id, file.name, file.sizeBytes, file.modifiedAt, clock.now())) return false
-            if (file.sizeBytes > provider.maxObjectBytes) {
+            val expected = file.sizeBytes ?: 0
+            if (!store.markPending(found.id, file.name, expected, file.modifiedAt, clock.now())) return null
+            if (expected > provider.maxObjectBytes) {
                 return fail(found, "File is larger than the storage provider allows", isPermanent = true)
             }
             val replaces = found.item?.fileId?.let { library.findFile(account.id, it) }
             val stored = found.item?.versionId?.let { index.findVersion(account.id, it) }
-            val source = UploadSource(file.name, file.mimeType, file.modifiedAt, sizeBytes = file.sizeBytes, open = file.open)
+            val source = UploadSource(file.name, file.mimeType, file.modifiedAt, sizeBytes = expected, open = file.open)
             return try {
                 val folder = if (replaces == null) folder(found.source, file.folders) else null
-                transfers.enqueueUpload(account.id, source, folder, replaces, BackupUpload(found.id, stored))
-                true
+                val job = transfers.enqueueUpload(account.id, source, folder, replaces, BackupUpload(found.id, stored))
+                file.sizeBytes ?: transfers.sizeOf(job)
             } catch (e: StorageException.Rejected) {
                 fail(found, e.message.orEmpty(), isPermanent = true)
             } catch (e: LowSpaceException) {
                 // Does not use up an attempt. A smaller file may still fit.
                 problems += e.message.orEmpty()
                 lacksSpace = true
-                false
+                null
             } catch (e: IOException) {
                 fail(found, e.message ?: "Could not read the file", isPermanent = false)
             }
         }
 
-        private suspend fun fail(found: Found, error: String, isPermanent: Boolean): Boolean {
+        private suspend fun fail(found: Found, error: String, isPermanent: Boolean): Long? {
             store.markFailed(found.id, error, isPermanent, clock.now())
             count(BackupItem.State.FAILED, 0)
-            return false
+            return null
         }
 
         private suspend fun folder(source: BackupSource, path: List<String>): FolderId {

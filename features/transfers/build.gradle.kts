@@ -13,12 +13,15 @@ kotlin {
             api(projects.core.domain)
             api(projects.core.storage)
         }
-        jvmTest { kotlin.srcDir("src/testFixtures") }
-        jvmTest.dependencies {
-            implementation(projects.core.database)
-            implementation(libs.kotlin.test)
-            implementation(libs.coroutines.test)
-            implementation(libs.sqldelight.jvm)
+        commonTest {
+            kotlin.srcDir("src/testFixtures")
+            dependencies {
+                implementation(projects.core.database)
+                implementation(projects.core.testing)
+                implementation(libs.kotlin.test)
+                implementation(libs.coroutines.test)
+            }
         }
+        jvmTest.dependencies { implementation(libs.sqldelight.jvm) }
     }
 }
