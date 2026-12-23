@@ -280,4 +280,33 @@
         <item quantity="one">%1$d file, %2$s</item>
         <item quantity="other">%1$d files, %2$s</item>
     </plurals>
+
+    <string name="import_files">Import</string>
+    <string name="import_explanation">Copies everything in a ZIP file or folder into Imports, once. Folders, names and dates are kept.</string>
+    <string name="import_zip">Choose ZIP files</string>
+    <string name="import_folder">Choose folder</string>
+    <string name="import_photos">From Google Photos</string>
+    <string name="import_photos_explanation">Ask for your photos at takeout.google.com, download the ZIP files to this device, and choose all of them together. Albums become folders, and photos get the date they were taken. Descriptions, people and places that Google keeps in separate files are not imported.</string>
+    <string name="import_telegram">From a Telegram chat</string>
+    <string name="import_telegram_explanation">Export the chat with Telegram Desktop in JSON format, with files included, and choose its folder or a ZIP of it. Each chat becomes a folder.</string>
+    <string name="import_target">Files go to Imports / %1$s.</string>
+    <string name="import_keep_source">Keep the ZIP files or folder until the import has finished. Nothing in them is changed.</string>
+    <string name="import_start">Start import</string>
+    <string name="import_continue">Import again</string>
+    <string name="import_reading">Reading files</string>
+    <string name="import_progress">Importing: %1$d of %2$d</string>
+    <string name="import_finished">Finished</string>
+    <string name="import_stopped">Stopped</string>
+    <string name="stop">Stop</string>
+    <string name="remove_from_list">Remove from this list</string>
+    <string name="zip_missing">A ZIP file is no longer there</string>
+    <string name="zip_unreadable">This is not a complete ZIP file. If it is in an online storage app, download it to this device first.</string>
+    <plurals name="imported">
+        <item quantity="one">%1$d file imported</item>
+        <item quantity="other">%1$d files imported</item>
+    </plurals>
+    <plurals name="not_imported">
+        <item quantity="one">%1$d file could not be imported</item>
+        <item quantity="other">%1$d files could not be imported</item>
+    </plurals>
 </resources>

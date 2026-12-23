@@ -49,3 +49,7 @@ spare account.
 27. **Photos:** the timeline shows photos under the month they were taken. Scroll through several thousand without stutter.
 28. **Sharing:** select three photos and share them to another app, which receives all three.
 29. **Appearance:** choose dark while the phone is light. The clock and battery at the top stay readable.
+30. **Google Photos:** import a real Takeout of several parts together. Albums are folders, and the timeline shows the photos
+    in the right months. Force-stop the app halfway: the import continues and sends nothing twice.
+31. **Telegram chat:** export a chat from Telegram Desktop as JSON with files, and import its folder. Files have their
+    original names and dates.

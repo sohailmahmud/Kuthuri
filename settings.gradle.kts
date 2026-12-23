@@ -30,6 +30,7 @@ include(
     ":core:security",
     ":core:storage",
     ":core:database",
+    ":features:imports",
     ":features:transfers",
     ":features:vault",
     ":integrations:telegram:android",

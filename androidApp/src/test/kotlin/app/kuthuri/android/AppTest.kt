@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import androidx.work.Configuration
 import androidx.work.NetworkType
@@ -41,6 +42,9 @@ import app.kuthuri.domain.Change
 import app.kuthuri.domain.ContentHash
 import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.FileIndex
+import app.kuthuri.domain.FileLibrary
+import app.kuthuri.domain.FileQuery
+import app.kuthuri.domain.FileScope
 import app.kuthuri.domain.RemoteRef
 import app.kuthuri.domain.VersionId
 import app.kuthuri.storage.JournalPayload
@@ -64,6 +68,8 @@ import app.kuthuri.vault.VaultManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -77,6 +83,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -116,6 +123,8 @@ class AppTest {
         Robolectric.setupContentProvider(TestProvider::class.java, "test")
         Robolectric.setupContentProvider(DeviceFiles::class.java, "media")
         Robolectric.setupContentProvider(DeviceFiles::class.java, "tree")
+        // It remembers the first test's data folder, and each test has its own.
+        FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.let { (it.get(null) as MutableMap<*, *>).clear() }
         DeviceFiles.photos.clear()
         DeviceFiles.hasTree = true
         startKoin {
@@ -142,9 +151,10 @@ class AppTest {
     private fun show(content: @Composable () -> Unit) =
         compose.setContent { MaterialTheme { Surface { content() } } }
 
-    private fun waitForText(text: String) =
+    /** Any one of [texts]. */
+    private fun waitForText(vararg texts: String) =
         compose.waitUntil(10_000) {
-            compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            texts.any { compose.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() }
         }
 
     /** Kept under build/ for looking at; nothing compares against them. */
@@ -414,6 +424,58 @@ class AppTest {
         val koin = KoinPlatform.getKoin()
         assertEquals(ThemeMode.DARK, koin.get<Appearance>().look.value.mode)
         assertEquals(ThemeMode.DARK, Appearance(app).look.value.mode)
+    }
+
+    @Test
+    fun importsAPhotosTakeout() {
+        val (viewModel) = openExplorer()
+        val parts = listOf(
+            "takeout-001.zip" to mapOf("Takeout/Google Photos/Lisbon/tram.jpg" to "tram", "Takeout/Google Photos/Photos from 2019/tram.jpg" to "tram"),
+            // The dates may be in another part than the photos.
+            "takeout-002.zip" to listOf("Lisbon", "Photos from 2019").associate {
+                "Takeout/Google Photos/$it/tram.jpg.supplemental-metadata.json" to """{"title":"tram.jpg","photoTakenTime":{"timestamp":"1560000000"}}"""
+            },
+        ).map { (name, files) ->
+            ZipOutputStream(File(app.cacheDir, name).outputStream()).use { zip ->
+                for ((path, text) in files) {
+                    zip.putNextEntry(ZipEntry(path))
+                    zip.write(text.toByteArray())
+                }
+            }
+            Uri.parse("content://test/$name")
+        }
+        clickIcon(R.string.more)
+        click(R.string.import_files)
+        waitForText(app.getString(R.string.import_zip))
+        screenshot("import")
+        backupViewModel().createZipImport(parts)
+        waitForText(app.getString(R.string.import_start))
+        typeInto(R.string.name, "Google")
+        screenshot("import-new")
+        click(R.string.import_start)
+        waitForText(app.getString(R.string.remove_from_list), app.getString(R.string.stop))
+
+        val koin = KoinPlatform.getKoin()
+        val account = (koin.get<StorageCoordinator>().status.value as StorageStatus.Ready).account
+        val profile = runBlocking { koin.get<BackupStore>().profiles(account.id).single() }
+        assertTrue(WorkManager.getInstance(app).getWorkInfosForUniqueWork("backup-${profile.id.value}").get().isEmpty())
+        val engine = koin.get<BackupEngine>()
+        repeat(2) { assertEquals(DrainResult.Finished, runBlocking { engine.run(account, profile.id) }) }
+        waitForText(app.resources.getQuantityString(R.plurals.imported, 1, 1))
+        screenshot("import-list")
+        val library = koin.get<FileLibrary>()
+        val file = runBlocking { library.observeFiles(account.id, FileQuery(FileScope.Everywhere, limit = 9)).first() }.single()
+        assertEquals("image/jpeg" to 1_560_000_000L, file.version.mimeType to file.version.modifiedAt?.epochSeconds)
+        val path = runBlocking { library.observeDetails(account.id, file.id).first()!!.path.map { it.name } }
+        assertEquals(listOf("Imports", "Google", "Google Photos", "Lisbon"), path)
+
+        File(app.cacheDir, "takeout-002.zip").writeText("half")
+        runBlocking { engine.run(account, profile.id) }
+        click(R.string.history)
+        waitForText(app.getString(R.string.zip_unreadable))
+        screenshot("import-history")
+        assertEquals(1, provider.size)
+        assertTrue(viewModel.jobs.value.isNullOrEmpty())
     }
 
     @Test

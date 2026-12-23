@@ -52,7 +52,7 @@ class StatisticsViewModel(
     /** Counted once each time the screen is opened. */
     val view: StateFlow<StatisticsView?> = flow {
         val account = coordinator.status.map { it.account }.filterNotNull().first()
-        emit(StatisticsView(statistics.load(account.id), localUsage(), backups.observeStatus(account.id).first()))
+        emit(StatisticsView(statistics.load(account.id), localUsage(), backups.observeStatus(account.id).first().filterNot { it.profile.isImport }))
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
     private fun localUsage(): LocalUsage {

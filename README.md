@@ -3,11 +3,15 @@
 A personal cloud for Android that keeps files in a private channel in your own Telegram account. No application
 server. Shared logic is Kotlin Multiplatform so that iOS can follow.
 
-**Status:** The storage engine (sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on
-another device), file management (folders, move and copy, search, filters, previews, favorites, tags, trash),
-synchronization between devices with version history and conflict handling, and automatic backup of photo folders and
-chosen folders. A photo timeline, storage statistics, sharing
-through other apps, and an encrypted vault that hides chosen files from Telegram. Everything else in the channel is not encrypted.
+**Status:** Everything below is built and covered by automated tests, but has not yet been tried on a phone with a real
+account.
+
+- Storage: sign-in, resumable transfers, SHA-256 verification, duplicate prevention, recovery on another device
+- Files: folders, move and copy, search, filters, previews, favorites, tags, trash, photo timeline, storage statistics
+- Synchronization between devices, with version history and conflict handling
+- Automatic backup of photo folders and chosen folders
+- Import from ZIP files and folders, with dates and albums from Google Photos and Telegram chat exports
+- A vault whose files are encrypted before Telegram gets them. Everything outside the vault is **not** encrypted
 
 ## Build
 
@@ -30,7 +34,7 @@ Needs JDK 21 and Android SDK platforms 37.0 and 37.1.
 ## Test
 
 ```bash
-./gradlew :core:security:jvmTest :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :features:vault:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
+./gradlew :core:security:jvmTest :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :features:vault:jvmTest :features:imports:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
 ```
 
 These need no device or account. `NativeTdlibTest` is skipped unless given a desktop build of TDLib, and
@@ -39,7 +43,7 @@ These need no device or account. `NativeTdlibTest` is skipped unless given a des
 Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 
 ```bash
-./gradlew -Pkuthuri.ios=true :features:vault:compileKotlinIosArm64 :core:database:compileKotlinIosArm64
+./gradlew -Pkuthuri.ios=true :features:vault:compileKotlinIosArm64 :features:imports:compileKotlinIosArm64 :core:database:compileKotlinIosArm64
 ```
 
 ## Modules
@@ -50,6 +54,7 @@ Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 | `core/storage` | Storage provider contract, manifest format, hashing |
 | `core/database` | SQLDelight index, folders and tags, transfer queue, backup state, migrations |
 | `core/security` | Encryption of files and keys for the vault |
+| `features/imports` | ZIP files, and what exports from Google Photos and Telegram say about their files |
 | `features/transfers` | Transfer engine, backup, synchronization, previews, connection to storage |
 | `features/vault` | The vault: setup, unlocking, adding and reading files |
 | `integrations/telegram/android` | TDLib session and storage provider |

@@ -11,11 +11,16 @@ import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import app.kuthuri.domain.BackupSource
 import app.kuthuri.domain.SourceKind
+import app.kuthuri.imports.ExportReader
+import app.kuthuri.imports.ZipArchive
 import app.kuthuri.transfers.SourceFile
 import app.kuthuri.transfers.SourceScanner
 import app.kuthuri.transfers.SourceUnavailableException
@@ -102,11 +107,50 @@ class DeviceScanner(private val context: Context) : SourceScanner {
             when (source.kind) {
                 SourceKind.PHOTOS -> photos(source.locator)
                 SourceKind.FOLDER -> folder(Uri.parse(source.locator)) { ensureActive() }
+                SourceKind.IMPORT_FOLDER ->
+                    ExportReader { ensureActive() }.read(folder(Uri.parse(source.locator)) { ensureActive() })
+                SourceKind.IMPORT_ZIP -> ExportReader { ensureActive() }.read(zips(source.locator.lines()))
             }
         } catch (_: SecurityException) {
             unavailable(R.string.source_no_access)
         }
     }
+
+    /** Kept open for a run, because finding one's way in a large ZIP takes time. */
+    private val archives = mutableListOf<ZipArchive>()
+
+    override fun release() {
+        archives.forEach { it.close() }
+        archives.clear()
+    }
+
+    private fun zips(uris: List<String>): List<SourceFile> {
+        release()
+        return uris.flatMapIndexed { i, uri ->
+            val archive = try {
+                val file = resolver.openFileDescriptor(Uri.parse(uri), "r") ?: unavailable(R.string.zip_missing)
+                val channel = ParcelFileDescriptor.AutoCloseInputStream(file).channel
+                ZipArchive(channel) { name ->
+                    val extension = name.substringAfterLast('.', "").lowercase()
+                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: UNKNOWN_TYPE
+                }
+            } catch (_: FileNotFoundException) {
+                unavailable(R.string.zip_missing)
+            } catch (_: IOException) {
+                // Also if an online storage app only offers it as a stream.
+                unavailable(R.string.zip_unreadable)
+            }
+            archives += archive
+            archive.files("$i/")
+        }
+    }
+
+    /** What to call an import of ZIP files. */
+    fun zipName(uri: Uri): String = try {
+        query(uri, arrayOf(OpenableColumns.DISPLAY_NAME))?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: SecurityException) {
+        null
+    }?.removeSuffix(".zip") ?: "ZIP"
 
     private fun unavailable(message: Int): Nothing = throw SourceUnavailableException(context.getString(message))
 

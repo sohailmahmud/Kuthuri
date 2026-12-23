@@ -51,24 +51,25 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         }
         val status = awaitStorage(coordinator, auth) ?: return Result.retry()
         val account = status.account ?: return Result.success()
-        if (store.profiles(account.id).none { it.id == id && it.isEnabled }) {
+        val profile = store.profiles(account.id).find { it.id == id && it.isEnabled }
+        if (profile == null) {
             // Deleted, or another account is signed in now. KuthuriApp schedules it again if that one returns.
             cancel(applicationContext, id)
             return Result.success()
         }
         val result = engine.run(account, id) { run ->
-            if (isForeground) setForeground(info(run.done + run.failed, run.total))
+            if (isForeground) setForeground(info(run.done + run.failed, run.total, profile.isImport))
         }
         return if (result is DrainResult.RetryLater) Result.retry() else Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = info(0, 0)
 
-    private fun info(done: Int, total: Int): ForegroundInfo {
+    private fun info(done: Int, total: Int, isImport: Boolean = false): ForegroundInfo {
         val title = if (total == 0) {
             applicationContext.getString(R.string.backup_checking)
         } else {
-            applicationContext.getString(R.string.backup_progress, done, total)
+            applicationContext.getString(if (isImport) R.string.import_progress else R.string.backup_progress, done, total)
         }
         return progressInfo(applicationContext, id = 2, title, done, total)
     }
@@ -88,6 +89,11 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         fun schedule(context: Context, profile: BackupProfile, restart: Boolean) {
             if (restart || !profile.isEnabled) cancel(context, profile.id)
             if (!profile.isEnabled) return
+            if (profile.isImport) {
+                // WorkManager itself continues one that was interrupted.
+                if (restart) runNow(context, profile)
+                return
+            }
             val request = PeriodicWorkRequestBuilder<BackupWorker>(profile.interval.inWholeMinutes, TimeUnit.MINUTES)
                 .setConstraints(
                     constraints(profile).setRequiresCharging(profile.chargingOnly).setRequiresBatteryNotLow(true).build(),

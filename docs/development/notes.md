@@ -57,9 +57,17 @@
   to a single file.
 - **Statistics of transfers start with this version,** and count only this device. What is stored remotely is an estimate
   from the local index.
+- **An import is a backup that runs once,** into `Imports/<name>`. It can be interrupted, continues without sending
+  anything twice, and reports each file that failed. Photos that a backup already stored are stored again as entries in
+  the library, so that albums stay complete, but their content is not uploaded a second time.
+- **ZIP files are read in place,** by a small reader of our own. Android's needs a path, which picked files do not have,
+  and a library with the same class names as one inside Android could clash with it.
+- **Takeout's year folders repeat album photos.** The copy in the year folder is left out if name, size and time match.
 
 ## Open before release
 
+- **Importing from an existing Telegram channel** is not built. It would read messages of a channel the user picks, which
+  needs rules for whose content that is and how much to load.
 - **Journal encryption.** The blueprint asks for an encrypted journal. A second device could only read one with a key
   the user carries over, which is the recovery key of the security phase. The vault now has such a key, but not every user
   has a vault. Until then folder and tag names are as

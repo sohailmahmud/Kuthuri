@@ -58,7 +58,7 @@ import app.kuthuri.domain.Tag
 import org.koin.androidx.compose.koinViewModel
 
 /** A question or form shown over the explorer. */
-private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, VAULT, STORAGE, APPEARANCE, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
+private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, IMPORT, VAULT, STORAGE, APPEARANCE, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
 
 @Composable
 fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
@@ -71,6 +71,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     var prompt by rememberSaveable { mutableStateOf<Prompt?>(null) }
     when (prompt) {
         Prompt.BACKUP -> return BackupScreen({ prompt = null })
+        Prompt.IMPORT -> return ImportScreen({ prompt = null })
         Prompt.VAULT -> return VaultScreen({ prompt = null })
         Prompt.APPEARANCE -> return AppearanceScreen({ prompt = null })
         Prompt.STORAGE -> return StatisticsScreen({ prompt = null }, {
@@ -201,7 +202,7 @@ private fun Prompts(
         }
         Prompt.TAG -> NameDialog(R.string.add_tag, "", onDone) { viewModel.addTag(files, it) }
         Prompt.SYNC -> SyncSheet(viewModel, onDone)
-        Prompt.BACKUP, Prompt.VAULT, Prompt.STORAGE, Prompt.APPEARANCE -> Unit // Fills the screen instead.
+        Prompt.BACKUP, Prompt.IMPORT, Prompt.VAULT, Prompt.STORAGE, Prompt.APPEARANCE -> Unit // Fills the screen instead.
         Prompt.DELETE_SELECTED -> DeleteDialog(onDone) { viewModel.deleteForever(state.selection) }
         Prompt.EMPTY_TRASH -> DeleteDialog(onDone) { viewModel.deleteForever(null) }
         Prompt.SIGN_OUT -> ConfirmDialog(
@@ -263,6 +264,7 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
                         )) + listOf(
                             R.string.vault to { ask(Prompt.VAULT) },
                             R.string.backup to { ask(Prompt.BACKUP) },
+                            R.string.import_files to { ask(Prompt.IMPORT) },
                             R.string.sync to { ask(Prompt.SYNC) },
                             R.string.storage to { ask(Prompt.STORAGE) },
                             R.string.appearance to { ask(Prompt.APPEARANCE) },

@@ -63,7 +63,7 @@ fun BackupScreen(onClose: () -> Unit, viewModel: BackupViewModel = koinViewModel
 @Composable
 private fun Profiles(onClose: () -> Unit, viewModel: BackupViewModel) = Page(stringResource(R.string.backup), onClose) {
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
-    val current = profiles ?: return@Page
+    val current = profiles?.filterNot { it.status.profile.isImport } ?: return@Page
     Text(stringResource(R.string.backup_explanation))
     if (current.any { view -> view.status.profile.sources.any { it.kind == SourceKind.PHOTOS } }) PhotoAccessNotice()
     current.forEach { ProfileCard(it, viewModel) }
@@ -148,7 +148,7 @@ private fun statusText(activity: BackupActivity?, profile: BackupProfile, lastRu
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HistorySheet(history: BackupHistory, viewModel: BackupViewModel) {
+fun HistorySheet(history: BackupHistory, viewModel: BackupViewModel) {
     ModalBottomSheet({ viewModel.showHistory(null) }) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
@@ -321,7 +321,7 @@ private fun AlbumDialog(albums: List<Album>, initial: Set<String>, onDone: (Set<
 private fun Heading(@StringRes text: Int) = Text(stringResource(text), style = MaterialTheme.typography.titleMedium)
 
 @Composable
-private fun Toggle(
+fun Toggle(
     label: String,
     isOn: Boolean,
     style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge,

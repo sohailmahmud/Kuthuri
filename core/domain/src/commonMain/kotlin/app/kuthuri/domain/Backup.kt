@@ -18,6 +18,15 @@ enum class SourceKind {
 
     /** A folder the user chose, with everything below it. */
     FOLDER,
+
+    /** The same, to be stored once. */
+    IMPORT_FOLDER,
+
+    /** ZIP files that belong together, to be stored once. The locator has one per line. */
+    IMPORT_ZIP,
+    ;
+
+    val isImport get() = this == IMPORT_FOLDER || this == IMPORT_ZIP
 }
 
 /** A place on this device to back up. [locator] means nothing on any other device. */
@@ -69,7 +78,10 @@ data class BackupProfile(
     val chargingOnly: Boolean = false,
     val interval: Duration = 6.hours,
     val isEnabled: Boolean = true,
-)
+) {
+    /** Runs when the user asks, and not on a schedule. */
+    val isImport get() = sources.any { it.kind.isImport }
+}
 
 data class BackupItemId(val source: SourceId, val key: String)
 

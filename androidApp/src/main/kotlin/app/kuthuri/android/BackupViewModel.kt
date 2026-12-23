@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.kuthuri.domain.Account
+import app.kuthuri.domain.BackupFilter
 import app.kuthuri.domain.BackupProfile
 import app.kuthuri.domain.BackupRun
 import app.kuthuri.domain.BackupSource
@@ -18,6 +19,7 @@ import app.kuthuri.domain.SourceKind
 import app.kuthuri.transfers.StorageCoordinator
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class BackupView(val status: BackupStatus, val activity: BackupActivity?)
 
@@ -109,13 +112,47 @@ class BackupViewModel(
 
     fun addFolder(tree: Uri) {
         viewModelScope.launch {
-            // Without this, access ends when the app closes.
-            app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            keepAccess(tree)
             val source = newSource(SourceKind.FOLDER, tree.toString(), scanner.folderName(tree))
             change { profile ->
                 if (profile.sources.any { it.locator == source.locator }) return@change profile
                 profile.copy(sources = profile.sources + source)
             }
+        }
+    }
+
+    fun createZipImport(files: List<Uri>) {
+        viewModelScope.launch {
+            files.forEach(::keepAccess)
+            // Takeout splits large exports, and what belongs together may be in different parts.
+            createImport(SourceKind.IMPORT_ZIP, files.joinToString("\n"), withContext(Dispatchers.IO) { scanner.zipName(files.first()) })
+        }
+    }
+
+    fun createFolderImport(tree: Uri) {
+        viewModelScope.launch {
+            keepAccess(tree)
+            createImport(SourceKind.IMPORT_FOLDER, tree.toString(), scanner.folderName(tree))
+        }
+    }
+
+    private fun createImport(kind: SourceKind, locator: String, name: String) {
+        draft.value = BackupProfile(
+            ProfileId(Uuid.random().toString()), name, listOf(newSource(kind, locator, name)),
+            BackupFilter(exclude = listOf(BackupFilter.HIDDEN, "__MACOSX")),
+        )
+    }
+
+    /** The source's name is the folder that the files go to. */
+    fun renameImport(name: String) =
+        change { it.copy(name = name, sources = it.sources.map { source -> source.copy(name = name) }) }
+
+    /** Without this, access ends when the app closes. */
+    private fun keepAccess(uri: Uri) {
+        try {
+            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // The app that has it does not allow this. It works for as long as this one runs.
         }
     }
 
@@ -156,12 +193,12 @@ class BackupViewModel(
 
     /** Android limits how many folders an app may keep access to. */
     private suspend fun releaseUnused(account: Account, sources: List<BackupSource>) {
-        val used = store.profiles(account.id).flatMap { it.sources }.map { it.locator }.toSet()
-        for (source in sources) {
-            if (source.kind != SourceKind.FOLDER || source.locator in used) continue
+        val used = store.profiles(account.id).flatMap { it.sources }.flatMap { it.locator.lines() }.toSet()
+        for (locator in sources.filter { it.kind != SourceKind.PHOTOS }.flatMap { it.locator.lines() }) {
+            if (locator in used) continue
             try {
                 app.contentResolver.releasePersistableUriPermission(
-                    Uri.parse(source.locator), Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    Uri.parse(locator), Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             } catch (_: SecurityException) {
                 // Already withdrawn by the user or the system.

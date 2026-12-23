@@ -15,7 +15,6 @@ zxing = "3.6.0"
 exifinterface = "1.4.2"
 tdlib = "1.8.56"
 bouncycastle = "1.87"
-commonsCompress = "1.28.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
 
@@ -28,6 +27,7 @@ coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", ve
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+serialization-json-okio = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json-okio", version.ref = "serialization" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 sqldelight-runtime = { module = "app.cash.sqldelight:runtime", version.ref = "sqldelight" }
 sqldelight-coroutines = { module = "app.cash.sqldelight:coroutines-extensions", version.ref = "sqldelight" }
@@ -47,7 +47,6 @@ exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref =
 zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 tdlib = { module = "com.github.tdlibx:td", version.ref = "tdlib" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
-commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 junit = { module = "junit:junit", version.ref = "junit" }
 compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }

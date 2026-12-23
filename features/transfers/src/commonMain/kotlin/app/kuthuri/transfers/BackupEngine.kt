@@ -39,6 +39,9 @@ class SourceFile(
 fun interface SourceScanner {
     /** Throws [SourceUnavailableException] rather than returning part of a source. */
     suspend fun scan(source: BackupSource): List<SourceFile>
+
+    /** The files of earlier scans are not needed any more. */
+    fun release() {}
 }
 
 /** Access was withdrawn, or the storage is not there. The [message] is shown to the user. */
@@ -74,7 +77,11 @@ class BackupEngine(
         onProgress: suspend (BackupRun) -> Unit = {},
     ): DrainResult = lock.withLock {
         val profile = store.profiles(account.id).find { it.id == profileId && it.isEnabled } ?: return DrainResult.Finished
-        Running(account, profile, store.startRun(profileId, clock.now()), onProgress).run()
+        try {
+            Running(account, profile, store.startRun(profileId, clock.now()), onProgress).run()
+        } finally {
+            scanner.release()
+        }
     }
 
     private inner class Running(
@@ -204,7 +211,8 @@ class BackupEngine(
             val folder = known ?: if (path.isNotEmpty()) {
                 library.ensureFolder(account.id, folder(source, path.dropLast(1)), path.last(), clock.now())
             } else {
-                listOf(ROOT_FOLDER, deviceName, source.name).fold(null as FolderId?) { parent, name ->
+                val place = if (source.kind.isImport) listOf(IMPORT_FOLDER) else listOf(ROOT_FOLDER, deviceName)
+                (place + source.name).fold(null as FolderId?) { parent, name ->
                     library.ensureFolder(account.id, parent, name, clock.now())
                 }!!
             }
@@ -229,6 +237,7 @@ class BackupEngine(
     private companion object {
         /** Not translated: a second device has to find the same folder. */
         const val ROOT_FOLDER = "Backups"
+        const val IMPORT_FOLDER = "Imports"
         const val MAX_FAILURES_IN_A_ROW = 3
         val RETRY = 15.minutes
     }
