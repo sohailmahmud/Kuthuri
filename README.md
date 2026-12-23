@@ -1,7 +1,8 @@
 # Kuthuri
 
 A personal cloud for Android that keeps files in a private channel in your own Telegram account. No application
-server. Shared logic is Kotlin Multiplatform so that iOS can follow.
+server. The logic is Kotlin Multiplatform and also runs on iOS, where the screens are still missing: see
+[docs/development/ios.md](docs/development/ios.md).
 
 **Status:** Version 0.9.0, ready for a first test on a phone. Everything below is built and covered by automated tests, but has
 not yet run on a phone with a real account.
@@ -39,7 +40,7 @@ who tests what, and [Google Play](docs/release/store.md) the store's questions. 
 ## Test
 
 ```bash
-./gradlew :core:security:jvmTest :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :features:vault:jvmTest :features:imports:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
+./gradlew :core:security:jvmTest :core:storage:jvmTest :core:database:jvmTest :core:database:verifySqlDelightMigration :features:transfers:jvmTest :features:vault:jvmTest :features:imports:jvmTest :shared:jvmTest :integrations:telegram:ios:jvmTest :integrations:telegram:android:testDebugUnitTest :androidApp:testDebugUnitTest
 ```
 
 These need no device or account. `NativeTdlibTest` is skipped unless given a desktop build of TDLib, and
@@ -49,11 +50,7 @@ The screen tests download an Android system image for each version they cover, a
 [Hardening](docs/development/hardening.md) says what was tested before release and what is left, and
 [the terms review](docs/telegram/terms-review.md) what Telegram allows.
 
-Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
-
-```bash
-./gradlew -Pkuthuri.ios=true :features:vault:compileKotlinIosArm64 :features:imports:compileKotlinIosArm64 :core:database:compileKotlinIosArm64
-```
+[iOS](docs/development/ios.md) has its own commands, and downloads the Kotlin/Native toolchain.
 
 ## Modules
 
@@ -66,10 +63,13 @@ Compile the shared modules for iOS (downloads the Kotlin/Native toolchain):
 | `features/imports` | ZIP files, and what exports from Google Photos and Telegram say about their files |
 | `features/transfers` | Transfer engine, backup, synchronization, previews, connection to storage |
 | `features/vault` | The vault: setup, unlocking, adding and reading files |
-| `integrations/telegram/android` | TDLib session and storage provider |
+| `integrations/telegram/shared` | Telegram session and storage provider, compiled into the next two |
+| `integrations/telegram/android` | TDLib for Android |
+| `integrations/telegram/ios` | TDLib through JSON, for iOS |
+| `core/testing` | What tests need from the machine they run on |
 | `androidApp` | Compose UI, WorkManager, Keystore |
-
-Modules for later phases are added when they have something in them.
+| `shared` | What `androidApp` has besides its screens, for iOS: scheduling, photo library, Keychain, background work |
+| `iosApp` | A host for `shared`, without screens yet |
 
 - [User guide](docs/user-guide.md)
 - [Privacy policy](docs/legal/privacy-policy.md) and [licenses](docs/legal/licenses.md), which are also in the app

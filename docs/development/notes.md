@@ -66,6 +66,11 @@
   and a library with the same class names as one inside Android could clash with it.
 - **Takeout's year folders repeat album photos.** The copy in the year folder is left out if name, size and time match.
 
+- **iOS runs the same Telegram code, not a second version of it.** TDLib gives Android Java classes and iOS JSON. A Kotlin copy of the
+  classes that are used closes the gap, so what was tested for one is tested for both. The tests run through JSON as well.
+- **On iOS the app plans its own work.** `AutomaticWork` works out what is due from the database each time, so it does not matter when
+  iOS stops or wakes it.
+
 ## Open before release
 
 - **Importing from an existing Telegram channel** is not built. It would read messages of a channel the user picks, which
