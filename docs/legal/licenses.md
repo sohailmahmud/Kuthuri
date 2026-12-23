@@ -12,6 +12,8 @@ Kuthuri is built with the software below. The names in brackets are those of the
 - ZXing, ZXing authors (com.google.zxing)
 - Guava's ListenableFuture, The Guava Authors (com.google.guava)
 - JSpecify, The JSpecify Authors (org.jspecify)
+- cryptography-kotlin, Oleg Yukhnevich (dev.whyoleg.cryptography; on iOS)
+- Argon2, Daniel Dinu, Dmitry Khovratovich, Jean-Philippe Aumasson and Samuel Neves (part of the iOS app)
 - OpenSSL, The OpenSSL Project Authors (part of app.kuthuri:tdlib)
 
 ## Under other licenses

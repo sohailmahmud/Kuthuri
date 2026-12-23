@@ -21,6 +21,7 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.naturalSize
 import platform.AVFoundation.preferredTransform
 import platform.AVFoundation.tracksWithMediaType
+import platform.CoreFoundation.CFDataRef
 import platform.CoreFoundation.CFDictionaryRef
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFURLRef
@@ -44,6 +45,7 @@ import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMake
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
+import platform.Foundation.NSData
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.NSLocale
 import platform.Foundation.NSNumber
@@ -54,7 +56,9 @@ import platform.ImageIO.CGImageDestinationCreateWithURL
 import platform.ImageIO.CGImageDestinationFinalize
 import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
+import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceCreateWithURL
+import platform.ImageIO.CGImageSourceRef
 import platform.ImageIO.kCGImageDestinationLossyCompressionQuality
 import platform.ImageIO.kCGImagePropertyExifDateTimeOriginal
 import platform.ImageIO.kCGImagePropertyExifDictionary
@@ -66,6 +70,8 @@ import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
 import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
 import platform.ImageIO.kCGImageSourceShouldCache
 import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
+import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
 
 /** Location is deliberately not read: it would be stored in the channel in the clear. */
 class AppleMediaInspector : MediaInspector {
@@ -84,17 +90,7 @@ class AppleMediaInspector : MediaInspector {
             val properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0u, null)) as? Map<*, *> ?: return null
             val width = properties.number(key(kCGImagePropertyPixelWidth)) ?: return null
             val height = properties.number(key(kCGImagePropertyPixelHeight)) ?: return null
-            // Read at a reduced size, so that a 100-megapixel photo is never held in memory whole.
-            val options = mapOf<Any?, Any?>(
-                key(kCGImageSourceCreateThumbnailFromImageAlways) to true,
-                key(kCGImageSourceCreateThumbnailWithTransform) to true,
-                key(kCGImageSourceShouldCache) to false,
-                key(kCGImageSourceThumbnailMaxPixelSize) to PREVIEW_SIZE,
-            )
-            options.bridged { dictionary ->
-                @Suppress("UNCHECKED_CAST")
-                CGImageSourceCreateThumbnailAtIndex(source, 0u, dictionary as CFDictionaryRef)
-            }?.let {
+            smaller(source, PREVIEW_SIZE)?.let {
                 writePreview(it, preview)
                 CGImageRelease(it)
             }
@@ -138,21 +134,10 @@ class AppleMediaInspector : MediaInspector {
         return MediaInfo(width = width, height = height, duration = CMTimeGetSeconds(asset.duration).takeIf { it.isFinite() }?.seconds)
     }
 
-    /** On white, because JPEG has no transparency and would show it as black. */
     private fun writePreview(image: CGImageRef, target: Path) {
-        val (width, height) = CGImageGetWidth(image) to CGImageGetHeight(image)
-        val space = CGColorSpaceCreateDeviceRGB()
-        val context = CGBitmapContextCreate(null, width, height, 8u, 0u, space, CGImageAlphaInfo.kCGImageAlphaNoneSkipLast.value)
-        CGColorSpaceRelease(space)
-        if (context == null) return
-        val area = CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble())
-        CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0)
-        CGContextFillRect(context, area)
-        CGContextDrawImage(context, area, image)
-        val flat = CGBitmapContextCreateImage(context)
-        CGContextRelease(context)
+        val flat = onWhite(image) ?: return
         val partial = target.parent!! / "${target.name}.part"
-        if (flat != null && writeJpeg(flat, partial)) {
+        if (writeJpeg(flat, partial)) {
             try {
                 FileSystem.SYSTEM.atomicMove(partial, target)
             } catch (_: IOException) {
@@ -181,4 +166,46 @@ class AppleMediaInspector : MediaInspector {
         /** Telegram's limit for a document's preview. */
         const val PREVIEW_SIZE = 320
     }
+}
+
+/** At most [size] pixels in each direction. Null if it is not an image. */
+internal fun smallJpeg(image: NSData, size: Int): NSData? = image.bridged { data ->
+    @Suppress("UNCHECKED_CAST")
+    val source = CGImageSourceCreateWithData(data as CFDataRef, null) ?: return null
+    try {
+        val small = smaller(source, size) ?: return null
+        val flat = onWhite(small)
+        CGImageRelease(small)
+        flat?.let { UIImageJPEGRepresentation(UIImage.imageWithCGImage(it), 0.8).also { _ -> CGImageRelease(flat) } }
+    } finally {
+        CFRelease(source)
+    }
+}
+
+/** Read at a reduced size, so that a 100-megapixel photo is never held in memory whole. */
+private fun smaller(source: CGImageSourceRef, size: Int): CGImageRef? {
+    val options = mapOf<Any?, Any?>(
+        key(kCGImageSourceCreateThumbnailFromImageAlways) to true,
+        key(kCGImageSourceCreateThumbnailWithTransform) to true,
+        key(kCGImageSourceShouldCache) to false,
+        key(kCGImageSourceThumbnailMaxPixelSize) to size,
+    )
+    return options.bridged { dictionary ->
+        @Suppress("UNCHECKED_CAST")
+        CGImageSourceCreateThumbnailAtIndex(source, 0u, dictionary as CFDictionaryRef)
+    }
+}
+
+/** JPEG has no transparency and would show it as black. */
+private fun onWhite(image: CGImageRef): CGImageRef? {
+    val (width, height) = CGImageGetWidth(image) to CGImageGetHeight(image)
+    val space = CGColorSpaceCreateDeviceRGB()
+    val context = CGBitmapContextCreate(null, width, height, 8u, 0u, space, CGImageAlphaInfo.kCGImageAlphaNoneSkipLast.value)
+    CGColorSpaceRelease(space)
+    if (context == null) return null
+    val area = CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble())
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0)
+    CGContextFillRect(context, area)
+    CGContextDrawImage(context, area, image)
+    return CGBitmapContextCreateImage(context).also { CGContextRelease(context) }
 }

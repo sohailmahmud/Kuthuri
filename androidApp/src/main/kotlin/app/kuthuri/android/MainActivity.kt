@@ -42,6 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
+import app.kuthuri.shared.Notice
+import app.kuthuri.shared.VaultAutoLock
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
 import kotlinx.coroutines.launch

@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import app.kuthuri.domain.FileCategory
 import app.kuthuri.domain.FileEntry
 import app.kuthuri.domain.FileVersion
+import app.kuthuri.shared.ExplorerState
+import app.kuthuri.shared.LibraryTab
+import app.kuthuri.shared.Listing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -60,15 +63,15 @@ fun FileList(state: ExplorerState, listing: Listing?, viewModel: ExplorerViewMod
         EmptyMessage(
             when {
                 state.isFiltered -> R.string.no_results
-                state.tab == Tab.FAVORITES -> R.string.empty_favorites
-                state.tab == Tab.TRASH -> R.string.empty_trash
-                state.tab == Tab.PHOTOS -> R.string.empty_photos
+                state.tab == LibraryTab.FAVORITES -> R.string.empty_favorites
+                state.tab == LibraryTab.TRASH -> R.string.empty_trash
+                state.tab == LibraryTab.PHOTOS -> R.string.empty_photos
                 else -> R.string.empty
             },
         )
         return
     }
-    if (state.tab == Tab.PHOTOS) return PhotoTimeline(state, listing.files, viewModel)
+    if (state.tab == LibraryTab.PHOTOS) return PhotoTimeline(state, listing.files, viewModel)
     val selecting = state.selection.size > 0
     // While items are being carried, taps only navigate, so that folders stay reachable.
     val canSelect = state.carried == null
@@ -88,7 +91,7 @@ fun FileList(state: ExplorerState, listing: Listing?, viewModel: ExplorerViewMod
                 Item(
                     state.grid, folder.name, null, folder.id in state.selection.folders,
                     // A trashed folder has to be restored before it can be opened.
-                    onClick = { if (selecting || state.tab == Tab.TRASH) toggle() else viewModel.open(folder.id) },
+                    onClick = { if (selecting || state.tab == LibraryTab.TRASH) toggle() else viewModel.open(folder.id) },
                     onLongClick = toggle,
                 ) { PlaceholderIcon(R.drawable.ic_folder) }
             }
@@ -96,7 +99,7 @@ fun FileList(state: ExplorerState, listing: Listing?, viewModel: ExplorerViewMod
                 val toggle = { if (canSelect) viewModel.toggle(file.id) }
                 Item(
                     state.grid, file.name, file, file.id in state.selection.files,
-                    onClick = { if (selecting || state.tab == Tab.TRASH) toggle() else viewModel.showDetails(file.id) },
+                    onClick = { if (selecting || state.tab == LibraryTab.TRASH) toggle() else viewModel.showDetails(file.id) },
                     onLongClick = toggle,
                 ) { Preview(file.version, viewModel) }
             }

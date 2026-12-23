@@ -2,6 +2,7 @@ package app.kuthuri.android
 
 import android.app.Application
 import android.os.Build
+import android.os.SystemClock
 import app.cash.sqldelight.db.SqlDriver
 import app.kuthuri.database.KuthuriDatabase
 import app.kuthuri.database.SqlBackupStore
@@ -22,6 +23,9 @@ import app.kuthuri.domain.TransferStore
 import app.kuthuri.domain.VaultStore
 import app.kuthuri.security.JvmCrypto
 import app.kuthuri.security.VaultCrypto
+import app.kuthuri.shared.SignInModel
+import app.kuthuri.shared.StatisticsModel
+import app.kuthuri.shared.VaultAutoLock
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.telegram.TelegramConfig
@@ -34,6 +38,7 @@ import app.kuthuri.transfers.SourceScanner
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
+import app.kuthuri.transfers.account
 import app.kuthuri.vault.VaultManager
 import java.util.Locale
 import kotlin.time.Clock
@@ -163,7 +168,7 @@ internal val appModule = module {
     single { BackupEngine(get(), get(), get(), get(), get(), get(), get(), deviceName(), get()) }
     viewModel { BackupViewModel(androidContext() as Application, get(), get(), get()) }
     single<StatisticsStore> { SqlStatisticsStore(get(), Dispatchers.IO) }
-    viewModel { StatisticsViewModel(androidContext() as Application, get(), get(), get()) }
+    viewModel { StatisticsModel(get(), get(), get(), FileSystem.SYSTEM, androidContext().noBackupFilesDir.toOkioPath()) }
     single { CrashLog(androidContext()) }
     single { Appearance(androidContext()) }
     single { DocumentReader(androidContext()) }
@@ -176,9 +181,9 @@ internal val appModule = module {
         )
     }
     single { BiometricUnlock(androidContext()) }
-    single { VaultAutoLock(get(), CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
+    single { VaultAutoLock(get(), CoroutineScope(SupervisorJob() + Dispatchers.Default), SystemClock::elapsedRealtime) }
     viewModel { VaultViewModel(androidContext() as Application, get(), get(), get(), get()) }
-    viewModel { SignInViewModel(get()) }
+    viewModel { SignInModel(get()) }
     viewModel { ExplorerViewModel(androidContext() as Application, get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }
 

@@ -115,6 +115,7 @@ dependencies {
     implementation(projects.features.transfers)
     implementation(projects.features.vault)
     implementation(projects.integrations.telegram.android)
+    implementation(projects.shared)
     implementation(libs.coroutines.android)
     implementation(libs.koin.android)
     implementation(libs.koin.compose)

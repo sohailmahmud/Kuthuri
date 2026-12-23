@@ -1,6 +1,5 @@
 package app.kuthuri.android
 
-import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,60 +13,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import app.kuthuri.domain.BackupStatus
-import app.kuthuri.domain.BackupStore
-import app.kuthuri.domain.StatisticsStore
-import app.kuthuri.domain.StorageStatistics
 import app.kuthuri.domain.TransferDay
 import app.kuthuri.domain.Usage
-import app.kuthuri.transfers.StorageCoordinator
-import java.io.File
+import app.kuthuri.shared.StatisticsModel
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import org.koin.compose.viewmodel.koinViewModel
 
-/** What the app keeps on this device besides its index. */
-data class LocalUsage(val previews: Usage, val downloads: Usage, val waiting: Usage)
-
-data class StatisticsView(val storage: StorageStatistics, val local: LocalUsage, val backups: List<BackupStatus>)
-
-class StatisticsViewModel(
-    private val app: Application,
-    coordinator: StorageCoordinator,
-    statistics: StatisticsStore,
-    backups: BackupStore,
-) : ViewModel() {
-    /** Counted once each time the screen is opened. */
-    val view: StateFlow<StatisticsView?> = flow {
-        val account = coordinator.status.map { it.account }.filterNotNull().first()
-        emit(StatisticsView(statistics.load(account.id), localUsage(), backups.observeStatus(account.id).first().filterNot { it.profile.isImport }))
-    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
-
-    private fun localUsage(): LocalUsage {
-        fun usage(vararg names: String): Usage {
-            val files = names.flatMap { name ->
-                File(app.noBackupFilesDir, name).walk().filter { it.isFile }.map { it.length() }
-            }
-            return Usage(files.size, files.sum())
-        }
-        return LocalUsage(usage("previews", "vault-previews"), usage("restored"), usage("staging"))
-    }
-}
-
 @Composable
-fun StatisticsScreen(onClose: () -> Unit, onCheck: () -> Unit, viewModel: StatisticsViewModel = koinViewModel()) =
+fun StatisticsScreen(onClose: () -> Unit, onCheck: () -> Unit, viewModel: StatisticsModel = koinViewModel()) =
     Page(stringResource(R.string.storage), onClose) {
         val view by viewModel.view.collectAsStateWithLifecycle()
         val (storage, local, backups) = view ?: return@Page

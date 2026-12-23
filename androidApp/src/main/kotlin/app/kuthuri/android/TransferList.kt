@@ -25,6 +25,7 @@ import app.kuthuri.domain.TransferDirection
 import app.kuthuri.domain.TransferJob
 import app.kuthuri.domain.TransferOutcome
 import app.kuthuri.domain.TransferState
+import app.kuthuri.shared.Notice
 
 @Composable
 fun TransferList(viewModel: ExplorerViewModel) {
@@ -43,7 +44,7 @@ fun TransferList(viewModel: ExplorerViewModel) {
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            viewModel.report(R.string.no_app)
+            viewModel.report(Notice.NO_APP)
         }
     }
     val current = jobs ?: return

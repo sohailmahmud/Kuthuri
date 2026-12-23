@@ -21,25 +21,67 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// A stand-in that shows that everything below the screens is running. The screens themselves are not built yet.
 @main
 struct KuthuriApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
+    @AppStorage(Theme.key) private var theme = Theme.system
 
     var body: some Scene {
-        WindowGroup {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                VStack(spacing: 12) {
-                    Text("Kuthuri").font(.largeTitle)
-                    Text(String(describing: AppDelegate.kuthuri.auth.state.value))
-                    Text(String(describing: AppDelegate.kuthuri.coordinator.status.value))
+        WindowGroup { Root().preferredColorScheme(theme.scheme) }
+            .onChange(of: phase) { new in
+                switch new {
+                case .active: kuthuri.appeared()
+                case .background: kuthuri.leftScreen()
+                default: break
                 }
-                .padding()
+            }
+    }
+}
+
+private struct Root: View {
+    @StateObject private var auth = Observed<any AuthState>(kuthuri.auth.state)
+    @StateObject private var status = Observed<any StorageStatus>(kuthuri.coordinator.status)
+    @State private var isShowingAbout = false
+
+    var body: some View {
+        if let problem = kuthuri.problem {
+            Text(problem).padding(24)
+        } else {
+            switch auth.value {
+            case nil, is AuthStateInitializing: Progress(text: "Connecting to Telegram…")
+            case is AuthStateSigningOut: Progress(text: "Signing out…")
+            case is AuthStateReady: storage
+            default: SignInView()
             }
         }
-        .onChange(of: phase) { new in
-            if new == .background { AppDelegate.kuthuri.background.leftScreen() }
+    }
+
+    @ViewBuilder private var storage: some View {
+        switch status.value {
+        case is StorageStatusReady: ExplorerView()
+        case is StorageStatusBuildingIndex: Progress(text: "Reading your stored files…")
+        case let failed as StorageStatusFailed:
+            VStack(spacing: 24) {
+                Text(failed.message).multilineTextAlignment(.center)
+                Button("Try again") { kuthuri.coordinator.retry() }.buttonStyle(.borderedProminent)
+                Button("About") { isShowingAbout = true }
+            }
+            .padding(24)
+            .sheet(isPresented: $isShowingAbout) { AboutView() }
+        default: Progress(text: "Finding your storage channel…")
         }
+    }
+}
+
+private struct Progress: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 24) {
+            ProgressView()
+            Text(text)
+        }
+        .padding(24)
     }
 }

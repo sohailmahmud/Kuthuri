@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kuthuri.domain.BackupProfile
 import app.kuthuri.domain.BackupRun
+import app.kuthuri.shared.BackupActivity
+import app.kuthuri.shared.BackupView
 import org.koin.compose.viewmodel.koinViewModel
 
 /** An import is a backup that runs once, so it shares the machinery and the view model. */

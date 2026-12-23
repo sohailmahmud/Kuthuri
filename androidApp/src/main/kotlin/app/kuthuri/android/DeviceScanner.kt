@@ -22,6 +22,7 @@ import app.kuthuri.domain.SourceKind
 import app.kuthuri.imports.ChannelFileHandle
 import app.kuthuri.imports.ExportReader
 import app.kuthuri.imports.ZipArchive
+import app.kuthuri.shared.Album
 import app.kuthuri.transfers.SourceFile
 import app.kuthuri.transfers.SourceScanner
 import app.kuthuri.transfers.SourceUnavailableException
@@ -68,8 +69,6 @@ val photoPermissions: Array<String> = buildList {
 }.toTypedArray()
 
 /** A folder of the photo library, such as Camera or Screenshots. */
-data class Album(val id: String, val name: String, val count: Int)
-
 /** Reads the photo library, and folders the user has opened to the app. */
 class DeviceScanner(private val context: Context) : SourceScanner {
     private val resolver get() = context.contentResolver

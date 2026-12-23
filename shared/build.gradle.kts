@@ -3,7 +3,7 @@ import org.jetbrains.kotlin.konan.target.Family
 
 plugins { id("kuthuri.multiplatform") }
 
-// Everything the iOS app needs that is not its screens. Android has its own counterparts in androidApp.
+// What both apps' screens show and do, and everything else the iOS app needs that is not its screens.
 kotlin {
     targets.withType<KotlinNativeTarget>().matching { it.konanTarget.family == Family.IOS }.configureEach {
         binaries.framework {
@@ -20,6 +20,7 @@ kotlin {
         commonMain.dependencies {
             api(projects.features.imports)
             api(projects.features.vault)
+            api(libs.lifecycle.viewmodel.core)
         }
         commonTest {
             kotlin.srcDir("../features/transfers/src/testFixtures")

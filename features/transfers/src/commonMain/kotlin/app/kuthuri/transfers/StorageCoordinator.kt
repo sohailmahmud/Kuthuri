@@ -33,6 +33,9 @@ sealed interface StorageStatus {
     data class Failed(val message: String) : StorageStatus
 }
 
+/** Null unless the storage is ready for use. */
+val StorageStatus.account: Account? get() = (this as? StorageStatus.Ready)?.account
+
 /** Turns a signed-in session into a usable account: finds its container and makes sure the index is populated. */
 class StorageCoordinator(
     private val auth: AuthGateway,

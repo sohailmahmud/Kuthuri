@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kuthuri.domain.FileEntry
+import app.kuthuri.shared.ExplorerState
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

@@ -18,16 +18,16 @@ import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.BackupProfile
 import app.kuthuri.domain.BackupStore
 import app.kuthuri.domain.ProfileId
+import app.kuthuri.shared.BackupActivity
 import app.kuthuri.transfers.BackupEngine
 import app.kuthuri.transfers.DrainResult
 import app.kuthuri.transfers.StorageCoordinator
+import app.kuthuri.transfers.account
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-
-enum class BackupActivity { RUNNING, WAITING }
 
 /**
  * Runs one backup profile. WorkManager stops it when its conditions no longer hold, or when Android's time limit is

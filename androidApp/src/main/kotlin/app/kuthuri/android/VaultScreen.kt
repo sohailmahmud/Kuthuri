@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kuthuri.domain.FileCategory
+import app.kuthuri.shared.Notice
 import app.kuthuri.vault.VaultItem
 import app.kuthuri.vault.VaultStatus
 import org.koin.compose.viewmodel.koinViewModel
@@ -77,12 +78,13 @@ private const val MIN_PASSWORD = 10
 @Composable
 fun VaultScreen(onClose: () -> Unit, viewModel: VaultViewModel = koinViewModel()) {
     KeepOffScreenshots()
+    val context = LocalContext.current
     val status by viewModel.status.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
-    val recoveryKey by viewModel.newRecoveryKey.collectAsStateWithLifecycle()
+    val recoveryKey by viewModel.recoveryKey.collectAsStateWithLifecycle()
     val needsPassword by viewModel.needsNewPassword.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it.text(context)) } }
     // "Wrong password" would be confusing on an open vault.
     LaunchedEffect(status) { snackbar.currentSnackbarData?.dismiss() }
 
@@ -304,13 +306,13 @@ private fun ItemSheet(item: VaultItem, isBusy: Boolean, viewModel: VaultViewMode
                 if (item.entry.isAvailable) {
                     TextButton({ save.launch(item.info.name) }, enabled = !isBusy) { Text(stringResource(R.string.save_as)) }
                     TextButton({
-                        viewModel.openElsewhere(item) { uri ->
+                        viewModel.openInOtherApp(item) { uri ->
                             val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, item.info.mimeType)
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             try {
                                 context.startActivity(intent)
                             } catch (_: ActivityNotFoundException) {
-                                viewModel.report(R.string.no_app)
+                                viewModel.report(Notice.NO_APP)
                             }
                         }
                     }, enabled = !isBusy) { Text(stringResource(R.string.open_elsewhere)) }

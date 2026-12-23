@@ -5,13 +5,11 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
-import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.annotation.RequiresApi
 import androidx.core.content.edit
-import app.kuthuri.vault.VaultManager
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -19,38 +17,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-
-/** Locks the vault once the app has been out of sight for a while. */
-class VaultAutoLock(private val vault: VaultManager, private val scope: CoroutineScope) {
-    private var hiddenSince: Long? = null
-    private var timer: Job? = null
-
-    fun onHidden() {
-        hiddenSince = SystemClock.elapsedRealtime()
-        timer = scope.launch {
-            delay(LOCK_AFTER_MS)
-            vault.lock()
-        }
-    }
-
-    fun onShown() {
-        timer?.cancel()
-        // Android may have frozen the app, and its timers with it.
-        val wasHiddenLong = hiddenSince?.let { SystemClock.elapsedRealtime() - it >= LOCK_AFTER_MS } ?: false
-        hiddenSince = null
-        if (wasHiddenLong) scope.launch { vault.lock() }
-    }
-
-    private companion object {
-        /** Long enough to choose files in another app. */
-        const val LOCK_AFTER_MS = 60_000L
-    }
-}
 
 /**
  * Keeps the vault's key encrypted under a Keystore key that Android only uses right after a fingerprint or face was

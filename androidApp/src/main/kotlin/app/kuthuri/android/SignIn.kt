@@ -35,47 +35,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import app.kuthuri.domain.AuthException
-import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.AuthState
+import app.kuthuri.shared.SignInModel
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
-class SignInViewModel(private val auth: AuthGateway) : ViewModel() {
-    val state: StateFlow<AuthState> = auth.state
-    val busy: StateFlow<Boolean> field = MutableStateFlow(false)
-    val error: StateFlow<StepError?> field = MutableStateFlow<StepError?>(null)
-
-    /** An error belongs to the [step] that caused it and must not show on the next one. */
-    data class StepError(val step: AuthState, val message: String)
-
-    fun submit(step: suspend AuthGateway.() -> Unit) {
-        if (busy.value) return
-        busy.value = true
-        error.value = null
-        val current = state.value
-        viewModelScope.launch {
-            try {
-                auth.step()
-            } catch (e: AuthException) {
-                error.value = StepError(current, e.message.orEmpty())
-            } finally {
-                busy.value = false
-            }
-        }
-    }
-}
-
 @Composable
-fun SignInScreen(modifier: Modifier = Modifier, viewModel: SignInViewModel = koinViewModel()) {
+fun SignInScreen(modifier: Modifier = Modifier, viewModel: SignInModel = koinViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val stepError by viewModel.error.collectAsStateWithLifecycle()

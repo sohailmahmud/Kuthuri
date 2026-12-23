@@ -28,6 +28,26 @@ jobs:
           :core:storage:iosSimulatorArm64Test :core:security:iosSimulatorArm64Test :core:database:iosSimulatorArm64Test
           :features:transfers:iosSimulatorArm64Test :features:imports:iosSimulatorArm64Test
           :integrations:telegram:ios:iosSimulatorArm64Test :shared:iosSimulatorArm64Test
+      # The whole app is built below, but that can wait an hour for TDLib. This finds mistakes in minutes.
+      - name: Screens
+        if: always()
+        run: |
+          ./gradlew -Pkuthuri.ios=true :shared:linkDebugFrameworkIosSimulatorArm64
+          cat > build/bridges.swift <<'END'
+          import Shared
+          final class TdLibrary: TdJson {
+              func createClient() -> Int32 { 0 }
+              func send(clientId: Int32, request: String) {}
+              func receive(timeoutSeconds: Double) -> String? { nil }
+              func execute(request: String) -> String? { nil }
+          }
+          final class Argon2: Argon2id {
+              func derive(password: KotlinByteArray, salt: KotlinByteArray, memoryKiB: Int32, iterations: Int32, parallelism: Int32, length: Int32) -> KotlinByteArray { salt }
+          }
+          END
+          xcrun -sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios16.0-simulator -module-name KuthuriApp \
+            -F shared/build/bin/iosSimulatorArm64/debugFramework build/bridges.swift \
+            $(ls iosApp/Sources/*.swift | grep -v -e TdLibrary -e Argon2)
 
   app:
     runs-on: macos-15
@@ -56,5 +76,9 @@ jobs:
         run: |
           cd iosApp && xcodegen
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          export TEST_RUNNER_SCREENSHOTS="$GITHUB_WORKSPACE/build/screenshots"
           xcodebuild test -project Kuthuri.xcodeproj -scheme Kuthuri -destination "id=$device" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: build/screenshots, if-no-files-found: ignore }

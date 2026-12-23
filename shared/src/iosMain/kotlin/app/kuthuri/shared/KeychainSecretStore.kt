@@ -8,7 +8,6 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.CoreFoundation.CFDictionaryAddValue
@@ -65,25 +64,28 @@ class KeychainSecretStore {
         if (status == errSecItemNotFound) return null
         requireSuccess(status)
         val data = CFBridgingRelease(result.value) as NSData
-        data.bytes!!.readBytes(data.length.toInt())
+        data.toByteArray()
     }
 
-    private fun <T> query(name: String, use: (CFMutableDictionaryRef) -> T): T {
-        val item = CFDictionaryCreateMutable(null, 0, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)!!
-        try {
-            CFDictionaryAddValue(item, kSecClass, kSecClassGenericPassword)
-            SERVICE.bridged { CFDictionaryAddValue(item, kSecAttrService, it) }
-            name.bridged { CFDictionaryAddValue(item, kSecAttrAccount, it) }
-            return use(item)
-        } finally {
-            CFRelease(item)
-        }
-    }
+    private fun <T> query(name: String, use: (CFMutableDictionaryRef) -> T): T = keychainItem(SERVICE, name, use)
 
     private fun requireSuccess(status: Int) = check(status == errSecSuccess) { "The Keychain is not available ($status)" }
 
     private companion object {
         const val SERVICE = "kuthuri.local-secrets"
         const val SECRET_BYTES = 32
+    }
+}
+
+/** Describes one item for a call to the Keychain. */
+internal fun <T> keychainItem(service: String, name: String, use: (CFMutableDictionaryRef) -> T): T {
+    val item = CFDictionaryCreateMutable(null, 0, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)!!
+    try {
+        CFDictionaryAddValue(item, kSecClass, kSecClassGenericPassword)
+        service.bridged { CFDictionaryAddValue(item, kSecAttrService, it) }
+        name.bridged { CFDictionaryAddValue(item, kSecAttrAccount, it) }
+        return use(item)
+    } finally {
+        CFRelease(item)
     }
 }

@@ -16,7 +16,12 @@ targets:
   Kuthuri:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      # The privacy policy and licenses, shown in the app.
+      - path: ../docs/legal
+        buildPhase: resources
+        type: group
     dependencies:
       - package: argon2
       - framework: Frameworks/TDJson.xcframework
@@ -45,6 +50,7 @@ targets:
         TelegramApiHash: $(TELEGRAM_API_HASH)
         UILaunchScreen: {}
         NSPhotoLibraryUsageDescription: Kuthuri copies the photos you choose to your own Telegram account.
+        NSFaceIDUsageDescription: Opens your vault, if you choose to.
         UIBackgroundModes: [fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [app.kuthuri.refresh, app.kuthuri.backup]
         # Files are encrypted with standard methods. Answer the App Store's question about this before a release.

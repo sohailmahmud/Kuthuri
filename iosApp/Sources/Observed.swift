@@ -1,0 +1,43 @@
+import Shared
+import SwiftUI
+
+/// The app without its screens.
+@MainActor var kuthuri: Kuthuri { AppDelegate.kuthuri }
+
+/// The newest value of one of the shared code's flows, for a view to follow. Nil until there is one.
+@MainActor
+final class Observed<Value>: ObservableObject {
+    @Published private(set) var value: Value?
+    private var subscription: Subscription?
+
+    init(_ flow: Kotlinx_coroutines_coreFlow) {
+        subscription = ForSwiftKt.subscribe(flow: flow) { [weak self] new in
+            MainActor.assumeIsolated { self?.value = new as? Value }
+        }
+    }
+
+    deinit { subscription?.end() }
+}
+
+extension FileEntry: Identifiable { public var id: String { key } }
+extension Folder: Identifiable { public var id: String { key } }
+extension Tag: Identifiable { public var id: String { key } }
+extension TransferJob: Identifiable { public var id: String { key } }
+extension StoredVersion: Identifiable { public var id: String { key } }
+extension VaultItem: Identifiable { public var id: String { key } }
+extension BackupView: Identifiable { public var id: String { status.profile.key } }
+extension BackupSource: Identifiable { public var id: String { key } }
+
+extension Int64 {
+    var asSize: String { formatted(.byteCount(style: .file)) }
+}
+
+extension KotlinInstant {
+    var asTime: String { toDate().formatted(date: .abbreviated, time: .shortened) }
+    var asAge: String { toDate().formatted(.relative(presentation: .named)) }
+}
+
+/// "1 file", "2 files"
+func count(_ number: Int32, _ one: String, _ many: String? = nil) -> String {
+    "\(number.formatted()) \(number == 1 ? one : many ?? one + "s")"
+}

@@ -58,8 +58,6 @@ enum class PhotoAccess {
     ALL,
 }
 
-data class Album(val id: String, val name: String, val count: Int)
-
 /** Reads the originals in the photo library, from iCloud if they are not on the device. Never changes anything there. */
 class PhotoLibrary(private val temporary: Path) {
     fun access(): PhotoAccess = read(PHPhotoLibrary.authorizationStatusForAccessLevel(PHAccessLevelReadWrite))

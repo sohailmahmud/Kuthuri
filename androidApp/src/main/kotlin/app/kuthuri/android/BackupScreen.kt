@@ -47,6 +47,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kuthuri.domain.BackupProfile
 import app.kuthuri.domain.BackupRun
 import app.kuthuri.domain.SourceKind
+import app.kuthuri.shared.Album
+import app.kuthuri.shared.BackupActivity
+import app.kuthuri.shared.BackupHistory
+import app.kuthuri.shared.BackupView
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import org.koin.compose.viewmodel.koinViewModel

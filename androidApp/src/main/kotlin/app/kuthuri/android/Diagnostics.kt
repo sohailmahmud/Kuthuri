@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import app.kuthuri.domain.TransferJob
+import app.kuthuri.shared.describeWork
 import app.kuthuri.transfers.StorageStatus
 import java.io.File
 import kotlin.time.Clock
@@ -52,19 +53,8 @@ fun diagnosticReport(context: Context, status: StorageStatus, jobs: List<Transfe
     appendLine("Kuthuri ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     appendLine("Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT}, ${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.first()}")
     appendLine("Free space: ${context.noBackupFilesDir.usableSpace / MEGABYTE} MB")
-    // Class names are shortened in a release.
-    val storage = when (status) {
-        StorageStatus.SignedOut -> "signed out"
-        StorageStatus.Connecting -> "connecting"
-        StorageStatus.BuildingIndex -> "building index"
-        is StorageStatus.Ready -> "ready"
-        is StorageStatus.Failed -> "failed"
-    }
-    appendLine("Storage: $storage")
     appendLine("Photo access: ${context.photoAccess()}, with places: ${context.hasPhotoLocations()}")
-    for ((kind, group) in jobs.groupBy { "${it.direction} ${it.state}".lowercase() }.toSortedMap()) {
-        appendLine("Transfers, $kind: ${group.size}")
-    }
+    append(describeWork(status, jobs))
     recentExits(context).forEach { appendLine("Stopped: $it") }
     appendLine().append(crash?.let { "Last crash: $it" } ?: "No crash recorded")
 }.trim()

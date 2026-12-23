@@ -1,7 +1,6 @@
 package app.kuthuri.android
 
 import android.app.Application
-import android.content.Context
 import androidx.work.Configuration
 import androidx.work.ForegroundUpdater
 import androidx.work.ListenableWorker

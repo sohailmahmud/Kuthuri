@@ -14,7 +14,6 @@ import app.kuthuri.domain.AuthGateway
 import app.kuthuri.domain.BackupStore
 import app.kuthuri.domain.FileLibrary
 import app.kuthuri.domain.StatisticsStore
-import app.kuthuri.domain.TransferStore
 import app.kuthuri.security.Argon2id
 import app.kuthuri.security.VaultCrypto
 import app.kuthuri.security.iosCrypto
@@ -27,13 +26,17 @@ import app.kuthuri.transfers.PreviewStore
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
+import app.kuthuri.transfers.account
 import app.kuthuri.vault.VaultManager
 import kotlin.time.Clock
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.convert
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -52,6 +55,8 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.currentLocale
 import platform.Foundation.languageCode
 import platform.UIKit.UIDevice
+import platform.posix.CLOCK_MONOTONIC_RAW
+import platform.posix.clock_gettime_nsec_np
 
 /**
  * The whole app without its screens. Create one, on the main thread, while the app launches.
@@ -88,14 +93,13 @@ class Kuthuri(apiId: Int, apiHash: String, version: String, tdlib: TdJson, argon
     private val journal = SqlSyncJournal(database, Dispatchers.IO)
 
     val auth: AuthGateway = session
-    val library: FileLibrary = SqlFileLibrary(database, driver, Dispatchers.IO, clock)
-    val transferList: TransferStore = index
-    val backupStore: BackupStore = SqlBackupStore(database, Dispatchers.IO)
-    val statistics: StatisticsStore = SqlStatisticsStore(database, Dispatchers.IO)
-    val previews = PreviewStore(provider, index, FileSystem.SYSTEM, files / "previews", Dispatchers.IO)
-    val sync = SyncEngine(provider, index, journal, FileSystem.SYSTEM, files / "outbox", deviceName, clock, Dispatchers.IO)
+    private val library: FileLibrary = SqlFileLibrary(database, driver, Dispatchers.IO, clock)
+    private val backupStore: BackupStore = SqlBackupStore(database, Dispatchers.IO)
+    private val statisticsStore: StatisticsStore = SqlStatisticsStore(database, Dispatchers.IO)
+    private val previews = PreviewStore(provider, index, FileSystem.SYSTEM, files / "previews", Dispatchers.IO)
+    private val sync = SyncEngine(provider, index, journal, FileSystem.SYSTEM, files / "outbox", deviceName, clock, Dispatchers.IO)
     val coordinator = StorageCoordinator(auth, provider, index, sync, clock)
-    val transfers = TransferEngine(
+    private val transfers = TransferEngine(
         provider = provider,
         index = index,
         transfers = index,
@@ -110,35 +114,71 @@ class Kuthuri(apiId: Int, apiHash: String, version: String, tdlib: TdJson, argon
         io = Dispatchers.IO,
         freeBytes = ::freeBytes,
     )
-    val vault = VaultManager(
+    private val vaultManager = VaultManager(
         VaultCrypto(iosCrypto(argon2id)), SqlVaultStore(database, Dispatchers.IO, clock), library, index, transfers, sync,
         FileSystem.SYSTEM, files / "vault-previews", files / "vault-open", Dispatchers.IO, Dispatchers.Default,
     )
+    private val named = NamedFiles(NSTemporaryDirectory().toPath() / "shared")
     val photos = PhotoLibrary(NSTemporaryDirectory().toPath() / "photos")
-    val conditions = DeviceConditions()
-    val work = AutomaticWork(
+    private val conditions = DeviceConditions()
+    private val work = AutomaticWork(
         auth, coordinator, transfers, sync,
         BackupEngine(
             backupStore, library, index, transfers, sync, provider, AppleSourceScanner(photos, Dispatchers.IO), deviceName, clock,
         ),
         backupStore, journal, provider, conditions.state, clock,
     )
-    val background = BackgroundWork(scope, work)
+    private val background = BackgroundWork(scope, work)
+    private val autoLock = VaultAutoLock(vaultManager, scope) { (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.convert()) / 1_000_000u).toLong() }
+    private val hasCredentials = apiId != 0 && apiHash.isNotEmpty()
+    private val about = "Kuthuri $version\n${UIDevice.currentDevice.systemName} ${UIDevice.currentDevice.systemVersion}, $deviceName"
+
+    /** Why the app cannot work at all, or null. Only for whoever builds it. */
+    val problem: String? = if (hasCredentials) null else
+        "This build has no Telegram API credentials. Add them to iosApp/Local.xcconfig and build again. The README explains how to get them."
+
+    // What the screens show and do.
+    val signIn = SignInModel(auth)
+    val explorer = AppleExplorer(
+        auth, coordinator, library, index, transfers, previews, sync, journal, work::requestTransfers, named,
+    )
+    val backups = AppleBackups(coordinator, backupStore, photos, work)
+    val vault = AppleVault(coordinator, vaultManager, work::requestTransfers)
+    val statistics = StatisticsModel(coordinator, statisticsStore, backupStore, FileSystem.SYSTEM, files)
 
     fun start() {
         background.register()
         scope.launch(Dispatchers.IO) {
             // Left over if the app was killed.
-            vault.wipeTemporaryFiles()
+            vaultManager.wipeTemporaryFiles()
+            named.removeLeftovers()
             try {
                 photos.removeLeftovers()
             } catch (_: IOException) {
                 // iOS empties this place itself in time.
             }
         }
+        if (!hasCredentials) return
         session.start(scope)
         coordinator.start(scope)
         work.start(scope)
+    }
+
+    /** Call when the app comes onto the screen. */
+    fun appeared() = autoLock.onShown()
+
+    /** Call when it leaves the screen. */
+    fun leftScreen() {
+        autoLock.onHidden()
+        if (hasCredentials) background.leftScreen()
+    }
+
+    /** What someone helping needs to know. The user reads it first and decides whether, and to whom, it goes. */
+    @Throws(CancellationException::class)
+    suspend fun report(): String {
+        val status = coordinator.status.value
+        val jobs = status.account?.let { index.observeJobs(it.id).first() }.orEmpty()
+        return "$about\nFree space: ${freeBytes() / 1_048_576} MB\nPhoto access: ${photos.access()}\n${describeWork(status, jobs)}".trim()
     }
 
     private fun freeBytes(): Long {

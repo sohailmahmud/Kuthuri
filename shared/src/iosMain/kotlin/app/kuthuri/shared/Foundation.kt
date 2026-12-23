@@ -6,6 +6,7 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
 import okio.Path
 import platform.CoreFoundation.CFRelease
@@ -21,6 +22,8 @@ import platform.UniformTypeIdentifiers.UTType
 
 internal fun ByteArray.toNSData(): NSData =
     if (isEmpty()) NSData() else usePinned { NSData.create(bytes = it.addressOf(0), length = size.convert()) }
+
+internal fun NSData.toByteArray(): ByteArray = if (length == 0uL) ByteArray(0) else bytes!!.readBytes(length.toInt())
 
 internal fun typeOf(name: String): String =
     UTType.typeWithFilenameExtension(name.substringAfterLast('.', ""))?.preferredMIMEType ?: "application/octet-stream"

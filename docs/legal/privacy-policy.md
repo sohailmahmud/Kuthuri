@@ -14,7 +14,7 @@ The app talks only to Telegram, through Telegram's own library, over an encrypte
   stored in them, which can include where they were taken
 - small previews of photos and videos
 - your folders, tags, favorites and other changes, so that your other devices can show the same
-- the name of your device model, its Android version and the app's version, which you see in Telegram's list of devices
+- the name of your device model, its Android or iOS version and the app's version, which you see in Telegram's list of devices
 - your internet address, as with any connection
 
 Files are kept in a private channel in your account that only you are a member of. They are not end-to-end encrypted, so
@@ -30,18 +30,19 @@ were added. If you lose both your password and your recovery key, nobody can ope
 ## What stays on your device
 
 The app keeps your Telegram session, a list of your files, previews, downloads you have not cleared, and settings. The
-session is encrypted with a key held by Android. Other apps cannot read any of this, and Android's own backup leaves it out.
+session is encrypted with a key held by Android or by the iOS Keychain. Other apps cannot read any of this, and the backups
+that Android and iOS make of a device leave it out.
 
-If the app crashes, it notes which part of its code failed, without names of files. This leaves the device only if you
+If the app crashes on Android, it notes which part of its code failed, without names of files. This leaves the device only if you
 choose to share it.
 
 ## What the app asks access to
 
 - Photos and videos, with where they were taken: only when you set up a backup of photo folders. The app then reads the
-  folders you chose and sends copies to your Telegram account on a schedule, also while it is closed.
+  folders or albums you chose and sends copies to your Telegram account on a schedule, also while it is closed.
 - Folders and files: only the ones you choose.
-- Notifications: to show progress.
-- Fingerprint or face: only if you use it to open the vault. Android does the check, and the app never sees the
+- Notifications: to show progress, on Android.
+- Fingerprint or face: only if you use it to open the vault. The device does the check, and the app never sees the
   fingerprint or face.
 
 ## Who else gets your data
@@ -53,7 +54,7 @@ Nobody, unless you share a file yourself. Your data is not sold and not used to 
 - Delete forever, in the app's trash, removes a file from your Telegram account.
 - Deleting the channel in Telegram removes everything the app has stored there.
 - Signing out ends the session. The list of files, previews and downloads stay on the device until you clear the app's
-  storage in Android's settings or uninstall the app.
+  storage in Android's settings or uninstall the app. On an iPhone or iPad, delete the app.
 - Telegram explains how to delete your account at https://telegram.org/faq.
 
 ## Children

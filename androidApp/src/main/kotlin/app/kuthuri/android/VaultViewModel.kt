@@ -7,87 +7,27 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import app.kuthuri.domain.Account
 import app.kuthuri.domain.FileCategory
-import app.kuthuri.security.DecryptionException
-import app.kuthuri.storage.StorageException
+import app.kuthuri.shared.Notice
+import app.kuthuri.shared.VaultDocument
+import app.kuthuri.shared.VaultModel
 import app.kuthuri.transfers.StorageCoordinator
-import app.kuthuri.vault.VaultContents
-import app.kuthuri.vault.VaultExistsException
 import app.kuthuri.vault.VaultItem
 import app.kuthuri.vault.VaultManager
-import app.kuthuri.vault.VaultStatus
 import java.io.IOException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okio.buffer
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class VaultViewModel(
     private val app: Application,
-    private val coordinator: StorageCoordinator,
-    private val vault: VaultManager,
+    coordinator: StorageCoordinator,
+    vault: VaultManager,
     private val biometrics: BiometricUnlock,
     private val documents: DocumentReader,
-) : ViewModel() {
-    private val account: Account? get() = coordinator.status.value.account
-    private val messageQueue = Channel<String>(Channel.BUFFERED)
-    val messages: Flow<String> = messageQueue.receiveAsFlow()
-
-    val status: StateFlow<VaultStatus?> = forAccount(vault::status)
-    val contents: StateFlow<VaultContents?> = forAccount(vault::contents)
-
-    private fun <T> forAccount(source: (Account) -> Flow<T>): StateFlow<T?> = coordinator.status
-        .flatMapLatest { it.account?.let(source) ?: emptyFlow() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    /** While a password is being checked, or a file fetched. */
-    val isBusy: StateFlow<Boolean> field = MutableStateFlow(false)
-
-    /** Shown once, until the user confirms having kept it. */
-    val newRecoveryKey: StateFlow<String?> field = MutableStateFlow(null)
-
-    /** After opening the vault with the recovery key, because the password was presumably forgotten. */
-    val needsNewPassword: StateFlow<Boolean> field = MutableStateFlow(false)
-
-    fun create(password: String) = act { newRecoveryKey.value = vault.create(it, password) }
-
-    fun recoveryKeyKept() {
-        newRecoveryKey.value = null
-    }
-
-    fun unlock(password: String) = act { if (!vault.unlock(it, password)) say(R.string.wrong_password) }
-
-    fun recover(key: String) = act {
-        if (vault.recover(it, key)) needsNewPassword.value = true else say(R.string.wrong_recovery_key)
-    }
-
-    fun changePassword(password: String) = act {
-        vault.changePassword(it, password)
-        needsNewPassword.value = false
-        say(R.string.password_changed)
-    }
-
-    fun replaceRecoveryKey() = act { newRecoveryKey.value = vault.replaceRecoveryKey(it) }
-
-    fun lock() {
-        viewModelScope.launch { vault.lock() }
-    }
-
+) : VaultModel(coordinator, vault, { TransferWorker.enqueue(app) }) {
     val canUseBiometrics get() = biometrics.isSupported
 
     fun usesBiometrics(vaultId: String) = biometrics.isEnabled(vaultId)
@@ -95,7 +35,7 @@ class VaultViewModel(
     fun setBiometrics(activity: Context, vaultId: String, enabled: Boolean) {
         if (!enabled) return biometrics.disable()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        act { if (biometrics.enable(activity, vaultId, vault.exportKey())) say(R.string.biometrics_on) }
+        act { if (biometrics.enable(activity, vaultId, vault.exportKey())) say(Notice.BIOMETRICS_ON) }
     }
 
     fun unlockWithBiometrics(activity: Context, vaultId: String) {
@@ -103,92 +43,49 @@ class VaultViewModel(
         act {
             val key = biometrics.unlock(activity, vaultId)
             if (key != null) vault.unlockWithKey(vaultId, key)
-            else if (!biometrics.isEnabled(vaultId)) say(R.string.biometrics_reset)
+            else if (!biometrics.isEnabled(vaultId)) say(Notice.BIOMETRICS_RESET)
         }
     }
 
-    fun add(uris: List<Uri>) = act { account ->
-        for (uri in uris) {
-            val document = documents.describe(uri)
-            val preview = if (FileCategory.of(document.mimeType) == FileCategory.IMAGE) {
-                withContext(Dispatchers.IO) {
-                    decodeImage(PREVIEW_SIZE) { document.open().buffer().inputStream() }?.toPreviewJpeg(PREVIEW_SIZE)
-                }
-            } else {
-                null
+    fun add(uris: List<Uri>) = add(uris.asFlow().map(::read))
+
+    private suspend fun read(uri: Uri): VaultDocument {
+        val document = documents.describe(uri)
+        val preview = if (FileCategory.of(document.mimeType) == FileCategory.IMAGE) {
+            withContext(Dispatchers.IO) {
+                decodeImage(PREVIEW_SIZE) { document.open().buffer().inputStream() }?.toPreviewJpeg(PREVIEW_SIZE)
             }
-            vault.add(account, document.name, document.mimeType, document.modifiedAt?.toEpochMilliseconds(), preview, document.open)
-            TransferWorker.enqueue(app)
+        } else {
+            null
         }
-        say(R.string.vault_added)
+        return VaultDocument(document.name, document.mimeType, document.modifiedAt, preview, document.open)
     }
 
     suspend fun preview(item: VaultItem): Bitmap? =
         vault.preview(item)?.let { withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(it, 0, it.size) } }
 
     /** Null, after saying why, if it cannot be shown. */
-    suspend fun image(item: VaultItem): Bitmap? {
-        val account = account ?: return null
-        return guarded {
-            val file = vault.fetch(account, item) { TransferWorker.enqueue(app) }
-            val image = withContext(Dispatchers.IO) { decodeImage(VIEW_SIZE) { vault.decrypt(file, item).buffer().inputStream() } }
-            if (image != null && vault.preview(item) == null) vault.savePreview(item, image.toPreviewJpeg(PREVIEW_SIZE))
-            image
+    suspend fun image(item: VaultItem): Bitmap? = open(item) { open ->
+        decodeImage(VIEW_SIZE) { open().buffer().inputStream() }?.also {
+            if (vault.preview(item) == null) vault.savePreview(item, it.toPreviewJpeg(PREVIEW_SIZE))
         }
     }
 
     /** Calls [show] with a link that lets one app read a temporary copy. */
-    fun openElsewhere(item: VaultItem, show: (Uri) -> Unit) = act { account ->
-        val file = vault.fetch(account, item) { TransferWorker.enqueue(app) }
-        val copy = vault.decryptTemporarily(file, item)
+    fun openInOtherApp(item: VaultItem, show: (Uri) -> Unit) = openElsewhere(item) { copy ->
         show(FileProvider.getUriForFile(app, "${app.packageName}.files", copy.toFile(), item.info.name))
     }
 
-    fun save(item: VaultItem, target: Uri) = act { account ->
-        val file = vault.fetch(account, item) { TransferWorker.enqueue(app) }
-        withContext(Dispatchers.IO) {
-            val out = app.contentResolver.openOutputStream(target, "wt") ?: throw IOException()
-            out.use { vault.decrypt(file, item).buffer().use { source -> source.inputStream().copyTo(it) } }
+    fun save(item: VaultItem, target: Uri) = act {
+        val saved = open(item) { open ->
+            val out = try {
+                app.contentResolver.openOutputStream(target, "wt")
+            } catch (_: SecurityException) {
+                null
+            } ?: throw IOException()
+            out.use { open().buffer().use { source -> source.inputStream().copyTo(it) } }
         }
-        say(R.string.saved)
-    }
-
-    fun delete(item: VaultItem) = act {
-        vault.delete(it, listOf(item))
-        TransferWorker.enqueue(app)
-    }
-
-    fun report(message: Int) {
-        messageQueue.trySend(app.getString(message))
-    }
-
-    private suspend fun say(message: Int) = messageQueue.send(app.getString(message))
-
-    private fun act(block: suspend CoroutineScope.(Account) -> Unit) {
-        val account = account ?: return
-        viewModelScope.launch { guarded { block(account) } }
-    }
-
-    private suspend fun <T> guarded(block: suspend () -> T): T? {
-        isBusy.value = true
-        try {
-            return block()
-        } catch (_: VaultExistsException) {
-            say(R.string.vault_exists)
-        } catch (_: DecryptionException) {
-            say(R.string.vault_damaged)
-        } catch (e: StorageException) {
-            messageQueue.send(e.message.orEmpty())
-        } catch (_: IOException) {
-            say(R.string.unreadable_file)
-        } catch (_: SecurityException) {
-            say(R.string.unreadable_file)
-        } catch (_: IllegalStateException) {
-            say(R.string.vault_locked_meanwhile)
-        } finally {
-            isBusy.value = false
-        }
-        return null
+        if (saved != null) say(Notice.SAVED)
     }
 
     private companion object {

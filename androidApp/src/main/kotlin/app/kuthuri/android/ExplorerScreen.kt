@@ -57,6 +57,10 @@ import app.kuthuri.domain.FileCategory
 import app.kuthuri.domain.FileSort
 import app.kuthuri.domain.Folder
 import app.kuthuri.domain.Tag
+import app.kuthuri.shared.Carried
+import app.kuthuri.shared.ExplorerState
+import app.kuthuri.shared.LibraryTab
+import app.kuthuri.shared.Listing
 import org.koin.androidx.compose.koinViewModel
 
 /** A question or form shown over the explorer. */
@@ -70,6 +74,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     val tags by viewModel.tags.collectAsStateWithLifecycle()
     val overview by viewModel.overview.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
     var prompt by rememberSaveable { mutableStateOf<Prompt?>(null) }
     when (prompt) {
         Prompt.BACKUP -> return BackupScreen({ prompt = null })
@@ -85,7 +90,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.add(it) }
 
-    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it.text(context)) } }
 
     ShareWhenReady(viewModel)
 
@@ -99,7 +104,7 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
                 viewModel.setTag(null)
                 viewModel.setConflictsOnly(false)
             }
-            state.tab != Tab.FILES -> viewModel.open(Tab.FILES)
+            state.tab != LibraryTab.FILES -> viewModel.open(LibraryTab.FILES)
             state.folderId != null -> viewModel.open(folders.lastOrNull()?.parentId)
             else -> viewModel.dropCarried()
         }
@@ -130,17 +135,17 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
             }
         },
         floatingActionButton = {
-            if (state.tab == Tab.FILES && state.selection.size == 0 && state.carried == null && !state.isFiltered) {
+            if (state.tab == LibraryTab.FILES && state.selection.size == 0 && state.carried == null && !state.isFiltered) {
                 AddButton({ pick.launch(arrayOf("*/*")) }, { prompt = Prompt.NEW_FOLDER })
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (state.tab == Tab.TRANSFERS) {
+            if (state.tab == LibraryTab.TRANSFERS) {
                 TransferList(viewModel)
             } else {
-                val hasFilters = state.tab == Tab.FILES || state.tab == Tab.PHOTOS
+                val hasFilters = state.tab == LibraryTab.FILES || state.tab == LibraryTab.PHOTOS
                 if (hasFilters && state.selection.size == 0 && state.carried == null) {
                     Filters(state, tags.orEmpty(), overview?.conflicts ?: 0, viewModel)
                 }
@@ -159,7 +164,8 @@ private fun ShareWhenReady(viewModel: ExplorerViewModel) {
     val context = LocalContext.current
     val ready by viewModel.sharing.collectAsStateWithLifecycle()
     LaunchedEffect(ready) {
-        val (uris, type) = ready ?: return@LaunchedEffect
+        val (files, type) = ready ?: return@LaunchedEffect
+        val uris = files.map(viewModel::shareableUri)
         viewModel.shared()
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
@@ -172,12 +178,12 @@ private fun ShareWhenReady(viewModel: ExplorerViewModel) {
     }
 }
 
-private val TABS: List<Triple<Tab, Int, Int>> = listOf(
-    Triple(Tab.FILES, R.drawable.ic_folder, R.string.files),
-    Triple(Tab.PHOTOS, R.drawable.ic_photo, R.string.photos),
-    Triple(Tab.FAVORITES, R.drawable.ic_star, R.string.favorites),
-    Triple(Tab.TRASH, R.drawable.ic_delete, R.string.trash),
-    Triple(Tab.TRANSFERS, R.drawable.ic_transfers, R.string.transfers),
+private val TABS: List<Triple<LibraryTab, Int, Int>> = listOf(
+    Triple(LibraryTab.FILES, R.drawable.ic_folder, R.string.files),
+    Triple(LibraryTab.PHOTOS, R.drawable.ic_photo, R.string.photos),
+    Triple(LibraryTab.FAVORITES, R.drawable.ic_star, R.string.favorites),
+    Triple(LibraryTab.TRASH, R.drawable.ic_delete, R.string.trash),
+    Triple(LibraryTab.TRANSFERS, R.drawable.ic_transfers, R.string.transfers),
 )
 
 @Composable
@@ -244,9 +250,9 @@ fun Menu(entries: List<Pair<Int, () -> Unit>>) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: ExplorerViewModel, ask: (Prompt) -> Unit) {
-    val folder = path.lastOrNull().takeIf { state.tab == Tab.FILES }
+    val folder = path.lastOrNull().takeIf { state.tab == LibraryTab.FILES }
     val title = folder?.name ?: stringResource(
-        if (state.tab == Tab.FILES) R.string.app_name else TABS.first { it.first == state.tab }.third,
+        if (state.tab == LibraryTab.FILES) R.string.app_name else TABS.first { it.first == state.tab }.third,
     )
     TopAppBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -255,11 +261,11 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
         },
         actions = {
             when (state.tab) {
-                Tab.FILES, Tab.PHOTOS, Tab.FAVORITES -> {
+                LibraryTab.FILES, LibraryTab.PHOTOS, LibraryTab.FAVORITES -> {
                     BarButton(R.drawable.ic_search, R.string.search) { viewModel.setSearch("") }
                     Menu(
                         // The timeline has an order and a layout of its own.
-                        (if (state.tab == Tab.PHOTOS) emptyList() else listOf(
+                        (if (state.tab == LibraryTab.PHOTOS) emptyList() else listOf(
                             (if (state.grid) R.string.list_view else R.string.grid_view) to
                                 { viewModel.setGrid(!state.grid) },
                             R.string.sort_name to { viewModel.setSort(FileSort.NAME) },
@@ -277,8 +283,8 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
                         ),
                     )
                 }
-                Tab.TRASH -> TextButton({ ask(Prompt.EMPTY_TRASH) }) { Text(stringResource(R.string.empty_trash_action)) }
-                Tab.TRANSFERS ->
+                LibraryTab.TRASH -> TextButton({ ask(Prompt.EMPTY_TRASH) }) { Text(stringResource(R.string.empty_trash_action)) }
+                LibraryTab.TRANSFERS ->
                     TextButton(viewModel::clearFinished) { Text(stringResource(R.string.clear_finished)) }
             }
         },
@@ -312,7 +318,7 @@ private fun SelectionBar(state: ExplorerState, listing: Listing?, viewModel: Exp
         title = { Text(stringResource(R.string.selected_count, selection.size)) },
         navigationIcon = { BarButton(R.drawable.ic_close, R.string.close, viewModel::clearSelection) },
         actions = {
-            if (state.tab == Tab.TRASH) {
+            if (state.tab == LibraryTab.TRASH) {
                 TextButton({ viewModel.restoreFromTrash(selection) }) { Text(stringResource(R.string.restore)) }
                 BarButton(R.drawable.ic_delete, R.string.delete_forever) { ask(Prompt.DELETE_SELECTED) }
                 return@TopAppBar
@@ -376,7 +382,7 @@ private fun Filters(state: ExplorerState, tags: List<Tag>, conflicts: Int, viewM
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         Arrangement.spacedBy(8.dp),
     ) {
-        if (state.tab == Tab.PHOTOS) {
+        if (state.tab == LibraryTab.PHOTOS) {
             CategoryChips(state, CATEGORIES.take(2), viewModel)
             return@Row
         }

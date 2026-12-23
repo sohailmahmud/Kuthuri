@@ -20,6 +20,7 @@ import app.kuthuri.transfers.DrainResult
 import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.StorageStatus
 import app.kuthuri.transfers.TransferEngine
+import app.kuthuri.transfers.account
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -37,8 +38,6 @@ internal suspend fun awaitStorage(coordinator: StorageCoordinator, auth: AuthGat
             status is StorageStatus.Ready || status is StorageStatus.Failed || needsUser
         }.first
     }
-
-internal val StorageStatus.account: Account? get() = (this as? StorageStatus.Ready)?.account
 
 /** The notification for a long transfer. Without a [total] it only shows that something is happening. */
 internal fun progressInfo(context: Context, id: Int, title: String, done: Int = 0, total: Int = 0): ForegroundInfo {

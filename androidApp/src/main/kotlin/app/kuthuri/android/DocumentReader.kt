@@ -9,6 +9,7 @@ import java.io.FileNotFoundException
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okio.Source
 import okio.source
 
 /** Reads what is known about a document the user chose. */
@@ -31,7 +32,13 @@ class DocumentReader(private val context: Context) {
             mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream",
             modifiedAt = modified?.takeIf { it > 0 }?.let(Instant::fromEpochMilliseconds),
             sizeBytes = size,
-            open = { context.contentResolver.openInputStream(uri)?.source() ?: throw FileNotFoundException() },
+            open = { open(uri) },
         )
+    }
+
+    private fun open(uri: Uri): Source = try {
+        context.contentResolver.openInputStream(uri)?.source() ?: throw FileNotFoundException()
+    } catch (_: SecurityException) {
+        throw FileNotFoundException("Access was withdrawn")
     }
 }
