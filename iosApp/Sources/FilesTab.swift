@@ -20,10 +20,9 @@ private struct FilesPage: View {
     @StateObject private var tags = Observed<[Tag]>(kuthuri.explorer.tags)
     @Environment(\.horizontalSizeClass) private var width
 
-    private var touch: Touch { Touch(router: router, isInTrash: false) }
-
     var body: some View {
         Listed(area: .files, place: nil, router: router) { listing, state in
+            let touch = Touch(router: router, state: state)
             List {
                 // The sidebar has them on an iPad.
                 if !router.isSelecting && width != .regular { places }
@@ -139,16 +138,16 @@ struct PlacePage: View {
 
     private var isInTrash: Bool { place == .trash }
     private var isFolder: Bool { if case .folder = place { return true } else { return false } }
-    private var touch: Touch { Touch(router: router, isInTrash: isInTrash) }
 
     var body: some View {
         Listed(area: area, place: place, router: router) { listing, state in
+            let touch = Touch(router: router, state: state, isInTrash: isInTrash)
             Group {
                 if let listing {
                     if listing.folders.isEmpty && listing.files.isEmpty { empty } else if state.grid && !isInTrash {
                         ScrollView { FileGrid(listing: listing, touch: touch).padding() }
                     } else {
-                        list(listing)
+                        list(listing, touch)
                     }
                 } else {
                     Color.clear
@@ -162,7 +161,7 @@ struct PlacePage: View {
         }
     }
 
-    private func list(_ listing: Listing) -> some View {
+    private func list(_ listing: Listing, _ touch: Touch) -> some View {
         List {
             Section {
                 ForEach(listing.folders) { FolderLine(folder: $0, touch: touch) }
@@ -219,12 +218,10 @@ struct SearchTab: View {
     @ObservedObject var router: Router
     @StateObject private var tags = Observed<[Tag]>(kuthuri.explorer.tags)
 
-    private var touch: Touch { Touch(router: router, isInTrash: false) }
-
     var body: some View {
         NavigationStack(path: $router.searchPath) {
             Listed(area: .search, place: nil, router: router) { listing, state in
-                Group { if router.isSearching { results(listing) } else { suggestions } }
+                Group { if router.isSearching { results(listing, Touch(router: router, state: state)) } else { suggestions } }
                     .safeAreaInset(edge: .top, spacing: 0) { if router.isSearching { kinds } }
                     .background(Color(.systemGroupedBackground))
                     .navigationTitle(router.isSelecting ? "\(state.selection.size) selected" : "Search")
@@ -269,7 +266,7 @@ struct SearchTab: View {
         .listStyle(.insetGrouped)
     }
 
-    @ViewBuilder private func results(_ listing: Listing?) -> some View {
+    @ViewBuilder private func results(_ listing: Listing?, _ touch: Touch) -> some View {
         if let listing {
             if listing.files.isEmpty && listing.folders.isEmpty {
                 EmptyPage(title: "Nothing found", text: "Try another word, or part of one.")

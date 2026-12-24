@@ -112,7 +112,7 @@ private fun Actions(file: FileEntry, viewModel: ExplorerViewModel) {
             val each = Modifier.weight(1f)
             Square(R.drawable.i_share, stringResource(R.string.share), each, file.isAvailable) { viewModel.share(only) }
             Square(R.drawable.i_down, stringResource(R.string.download), each, file.isAvailable) { viewModel.download(file.version) }
-            Square(R.drawable.i_star, stringResource(if (file.isFavorite) R.string.unfavorite else R.string.favorite), each) {
+            Square(if (file.isFavorite) R.drawable.i_star_filled else R.drawable.i_star, stringResource(if (file.isFavorite) R.string.unfavorite else R.string.favorite), each) {
                 viewModel.setFavorite(only, !file.isFavorite)
             }
             var isOpen by remember { mutableStateOf(false) }

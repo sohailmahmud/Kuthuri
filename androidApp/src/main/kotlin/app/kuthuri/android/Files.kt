@@ -159,7 +159,7 @@ private fun FolderLine(folder: Folder, count: Int?, touch: Touch, modifier: Modi
     val isSelected = folder.id in touch.state.selection.folders
     Touchable(isSelected, { touch.tap(folder) }, { touch.menu(folder) }, modifier) {
         PictureLine(
-            folder.name, isSelected, touch, { Symbol(R.drawable.i_folder, tint = MaterialTheme.colorScheme.primary) },
+            folder.name, isSelected, touch, { Symbol(R.drawable.i_folder_filled, tint = MaterialTheme.colorScheme.primary) },
             { if (count != null) Note(pluralStringResource(R.plurals.files, count, count)) },
         ) {
             if (touch.isInTrash && !touch.isSelecting) Link(stringResource(R.string.restore)) { touch.restore(Selection(folders = setOf(folder.id))) }
@@ -174,7 +174,7 @@ private fun FileLine(file: FileEntry, touch: Touch, viewModel: ExplorerViewModel
     Touchable(isSelected, { touch.tap(file) }, { touch.menu(file) }, modifier) {
         PictureLine(file.name, isSelected, touch, { Preview(file.version, viewModel) }, { FileNote(file) }) {
             if (touch.isInTrash && !touch.isSelecting) Link(stringResource(R.string.restore)) { touch.restore(Selection(setOf(file.id))) }
-            else if (file.isFavorite) Symbol(R.drawable.i_star, Modifier.padding(3.dp), stringResource(R.string.favorite), MaterialTheme.colorScheme.primary)
+            else if (file.isFavorite) Symbol(R.drawable.i_star_filled, Modifier.padding(4.dp), stringResource(R.string.favorite), Yellow)
         }
     }
 }
@@ -217,7 +217,7 @@ private fun LazyGridScope.items(listing: Listing, touch: Touch, viewModel: Explo
     itemsIndexed(folders, { _, it -> it.id.value }) { _, folder ->
         Tile(folder.name, folder.id in touch.state.selection.folders, touch.isSelecting, { touch.tap(folder) }, { touch.menu(folder) }, {
             counts(folder)?.let { Note(pluralStringResource(R.plurals.files, it, it), maxLines = 1) }
-        }) { Symbol(R.drawable.i_folder, Modifier.size(46.dp), tint = MaterialTheme.colorScheme.primary) }
+        }) { Symbol(R.drawable.i_folder_filled, Modifier.size(46.dp), tint = MaterialTheme.colorScheme.primary) }
     }
     itemsIndexed(files, { _, it -> it.id.value }) { _, file ->
         Tile(file.name, file.id in touch.state.selection.files, touch.isSelecting, { touch.tap(file) }, { touch.menu(file) }, { FileNote(file) }) {

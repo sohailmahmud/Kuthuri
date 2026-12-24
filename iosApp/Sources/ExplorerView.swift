@@ -70,35 +70,36 @@ private struct Sidebar: View {
     @StateObject private var folders = Observed<[Folder]>(kuthuri.explorer.allFolders)
     @StateObject private var tags = Observed<[Tag]>(kuthuri.explorer.tags)
 
-    private var chosen: Binding<Line?> {
-        Binding {
-            if router.area == .files, let place = router.path.first { return .place(place) }
-            return .area(router.area)
-        } set: { line in
-            switch line {
-            case let .area(area):
-                if area == .files { router.path = [] }
-                router.area = area
-            case let .place(place): router.show(place)
-            case nil: break
-            }
+    private var chosen: Line {
+        if router.area == .files, let place = router.path.first { return .place(place) }
+        return .area(router.area)
+    }
+
+    private func choose(_ line: Line) {
+        switch line {
+        case let .area(area):
+            if area == .files { router.path = [] }
+            router.area = area
+        case let .place(place): router.show(place)
         }
     }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: chosen) {
-                Label("Photos", systemImage: "photo.on.rectangle").tag(Line.area(.photos))
-                Label("Vault", systemImage: "lock").tag(Line.area(.vault))
-                Label("Search", systemImage: "magnifyingglass").tag(Line.area(.search))
+            // Not a list with a selection: changing that empties the path of the stack beside it.
+            List {
+                line("Photos", "photo.on.rectangle", .area(.photos))
+                line("Vault", "lock", .area(.vault))
+                line("Search", "magnifyingglass", .area(.search))
                 Section("Files") {
-                    Label("All files", systemImage: "tray.full").tag(Line.area(.files))
+                    line("All files", "tray.full", .area(.files))
                     ForEach([Place.recent, .favorites, .trash], id: \.self, content: line)
                 }
                 let top = (folders.value ?? []).filter { $0.parentId == nil }
                 if !top.isEmpty { Section("Folders") { ForEach(top.map(Place.folder), id: \.self, content: line) } }
                 if let tags = tags.value, !tags.isEmpty { Section("Tags") { ForEach(tags.map(Place.tag), id: \.self, content: line) } }
             }
+            .listStyle(.sidebar)
             .navigationTitle("Kuthuri")
         } detail: {
             switch router.area {
@@ -110,7 +111,22 @@ private struct Sidebar: View {
         }
     }
 
-    private func line(_ place: Place) -> some View { Label(place.title, systemImage: place.symbol).tag(Line.place(place)) }
+    private func line(_ place: Place) -> some View { line(place.title, place.symbol, .place(place)) }
+
+    private func line(_ title: String, _ symbol: String, _ line: Line) -> some View {
+        let isOn = chosen == line
+        return Button { choose(line) } label: {
+            Label {
+                Text(title).foregroundStyle(isOn ? Color.onBrand : Color.primary)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(isOn ? Color.onBrand : Color.accentColor)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .listRowBackground(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isOn ? Color.accentColor : Color.clear).padding(.horizontal, 8))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
 }
 
 /// In every tab, because both concern the whole app.

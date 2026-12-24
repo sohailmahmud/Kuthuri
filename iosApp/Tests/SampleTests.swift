@@ -14,7 +14,7 @@ final class SampleTests: XCTestCase {
             if isTrue() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw Missing(what: what)
+        throw Missing(what: "\(what), at \(Router.shared.area) \(Router.shared.path.map(\.title))")
     }
 
     private struct Missing: LocalizedError {
@@ -134,7 +134,8 @@ final class SampleTests: XCTestCase {
         router.sheet = nil
         router.searchText = "h"
         router.area = .search
-        try await wait("what was searched for") { listing.value?.files.count == 1 && listing.value?.folders.count == 1 }
+        // Also in "rather".
+        try await wait("what was searched for") { listing.value?.files.count == 2 && listing.value?.folders.count == 1 }
         try await picture("12-search", of: app)
         router.area = .files
         router.show(.trash)

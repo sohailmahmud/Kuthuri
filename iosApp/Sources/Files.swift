@@ -24,6 +24,16 @@ struct Listed<Content: View>: View {
 struct Touch {
     let router: Router
     let isInTrash: Bool
+    /// A line is only drawn again if something it was given has changed, and the router is always the same.
+    let isSelecting: Bool
+    private let state: ExplorerState?
+
+    init(router: Router, state: ExplorerState? = nil, isInTrash: Bool = false) {
+        self.router = router
+        self.isInTrash = isInTrash
+        self.state = state
+        isSelecting = router.isSelecting
+    }
 
     private var explorer: AppleExplorer { kuthuri.explorer }
 
@@ -89,16 +99,16 @@ struct FolderLine: View {
         let isSelected = kuthuri.explorer.isSelected(folder: folder)
         Button { touch.tap(folder) } label: {
             HStack(spacing: 12) {
-                if touch.router.isSelecting { Mark(isSelected: isSelected) }
+                if touch.isSelecting { Mark(isSelected: isSelected) }
                 Image(systemName: "folder.fill").font(.title2).foregroundStyle(.tint).frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(folder.name).lineLimit(1)
                     if !touch.isInTrash && counts.value != nil { Note(count(kuthuri.explorer.filesIn(folder: folder), "file")) }
                 }
                 Spacer()
-                if touch.isInTrash && !touch.router.isSelecting {
+                if touch.isInTrash && !touch.isSelecting {
                     Button("Restore") { kuthuri.explorer.restoreFolder(folder: folder) }.buttonStyle(.borderless)
-                } else if !touch.router.isSelecting {
+                } else if !touch.isSelecting {
                     Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
             }
@@ -119,14 +129,14 @@ struct FileLine: View {
         let isSelected = kuthuri.explorer.isSelected(file: file)
         Button { touch.tap(file) } label: {
             HStack(spacing: 12) {
-                if touch.router.isSelecting { Mark(isSelected: isSelected) }
+                if touch.isSelecting { Mark(isSelected: isSelected) }
                 FilePreview(version: file.version).frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.name).lineLimit(1).truncationMode(.middle)
                     FileNote(file: file)
                 }
                 Spacer()
-                if touch.isInTrash && !touch.router.isSelecting {
+                if touch.isInTrash && !touch.isSelecting {
                     Button("Restore") { kuthuri.explorer.restoreFile(file: file) }.buttonStyle(.borderless)
                 } else if file.isFavorite {
                     Image(systemName: "star.fill").font(.footnote).foregroundStyle(.yellow).accessibilityLabel("Favorite")
@@ -138,7 +148,7 @@ struct FileLine: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu { touch.menu(file) }
         .swipeActions {
-            if !touch.isInTrash && !touch.router.isSelecting {
+            if !touch.isInTrash && !touch.isSelecting {
                 Button("Move to trash", systemImage: "trash", role: .destructive) { kuthuri.explorer.trashFile(file: file) }
             }
         }
@@ -186,7 +196,7 @@ struct FileGrid: View {
     ) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                Tile(isSelecting: touch.router.isSelecting, isSelected: isSelected, radius: 18, content: picture).padding(.bottom, 5)
+                Tile(isSelecting: touch.isSelecting, isSelected: isSelected, radius: 18, content: picture).padding(.bottom, 5)
                 Text(name).font(.footnote).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.center)
                 note()
             }

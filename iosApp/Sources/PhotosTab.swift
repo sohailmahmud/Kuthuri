@@ -7,7 +7,7 @@ struct PhotosTab: View {
     @StateObject private var backups = Observed<[BackupView]>(kuthuri.backups.profiles)
     @State private var isSettingUpBackup = false
 
-    private var touch: Touch { Touch(router: router, isInTrash: false) }
+    private var touch: Touch { Touch(router: router) }
 
     var body: some View {
         NavigationStack {

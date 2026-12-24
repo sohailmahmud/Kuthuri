@@ -117,7 +117,7 @@ fun PhotoViewer(first: FileEntry, viewModel: ExplorerViewModel, onClose: () -> U
                 Pill { PillButton(R.drawable.i_share, R.string.share, file.isAvailable) { viewModel.share(only) } }
                 Pill {
                     PillButton(
-                        R.drawable.i_star, if (file.isFavorite) R.string.unfavorite else R.string.favorite,
+                        if (file.isFavorite) R.drawable.i_star_filled else R.drawable.i_star, if (file.isFavorite) R.string.unfavorite else R.string.favorite,
                         tint = if (file.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     ) { viewModel.setFavorite(only, !file.isFavorite) }
                     PillButton(R.drawable.i_folder, R.string.move) { viewModel.navigator.moving = Moving(Selection(only), isCopy = false) }
