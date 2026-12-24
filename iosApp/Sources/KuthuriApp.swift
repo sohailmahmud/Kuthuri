@@ -8,11 +8,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         let info = Bundle.main.infoDictionary ?? [:]
+        #if SAMPLE
+        // Only in builds for ScreenTests.
+        let telegram = SampleTelegram()
+        #else
+        let telegram = TdLibrary()
+        #endif
         let kuthuri = Kuthuri(
             apiId: Int32(info["TelegramApiId"] as? String ?? "") ?? 0,
             apiHash: info["TelegramApiHash"] as? String ?? "",
             version: info["CFBundleShortVersionString"] as? String ?? "",
-            tdlib: TdLibrary(),
+            tdlib: telegram,
             argon2id: Argon2()
         )
         kuthuri.start()

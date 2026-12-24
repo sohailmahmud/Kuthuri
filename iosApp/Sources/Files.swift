@@ -66,7 +66,7 @@ struct Files: View {
                         if isSelected { Check() }
                     }
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .contextMenu { menu(isSelected: isSelected) { explorer.toggleFolder(folder: folder) } }
             }
@@ -90,7 +90,7 @@ struct Files: View {
                         if isSelected { Check() }
                     }
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .contextMenu { menu(isSelected: isSelected) { explorer.toggleFile(file: file) } }
                 .onAppear { more(file, listing.files) }

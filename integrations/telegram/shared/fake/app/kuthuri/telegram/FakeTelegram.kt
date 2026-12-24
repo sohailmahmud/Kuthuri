@@ -27,6 +27,8 @@ internal class FakeTelegram : TdClientFactory {
         messages += delivered
         TdApi.UpdateMessageSendSucceeded(delivered, pending.id)
     }
+    /** Where to find a sent file later. Whoever sent it may delete it. */
+    var keep: (path: String) -> String = { it }
     private var nextId = 1L
     private var update: (TdApi.Object) -> Unit = {}
 
@@ -145,7 +147,7 @@ internal class FakeTelegram : TdClientFactory {
         id = nextId++.toInt()
         size = FileSystem.SYSTEM.metadata(path.toPath()).size!!
         local = TdApi.LocalFile().apply {
-            this.path = path
+            this.path = keep(path)
             isDownloadingCompleted = true
         }
         remote = TdApi.RemoteFile()

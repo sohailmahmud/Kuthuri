@@ -29,7 +29,7 @@ targets:
     preBuildScripts:
       - name: Shared code
         basedOnDependencyAnalysis: false
-        script: cd "$SRCROOT/.." && ./gradlew -Pkuthuri.ios=true :shared:embedAndSignAppleFrameworkForXcode
+        script: cd "$SRCROOT/.." && ./gradlew -Pkuthuri.ios=true -Pkuthuri.sample="${KUTHURI_SAMPLE:-false}" :shared:embedAndSignAppleFrameworkForXcode
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.kuthuri
       PRODUCT_MODULE_NAME: KuthuriApp

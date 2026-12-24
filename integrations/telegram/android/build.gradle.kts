@@ -6,7 +6,7 @@ android {
     defaultConfig { minSdk = 26 }
     // The session and storage provider, which iOS runs too.
     sourceSets["main"].kotlin.srcDir("../shared/main")
-    sourceSets["test"].kotlin.srcDir("../shared/test")
+    sourceSets["test"].kotlin.srcDirs("../shared/test", "../shared/fake")
     testOptions.unitTests.all { test ->
         // Optional: a directory holding a desktop build of libtdjni.so, which enables NativeTdlibTest.
         providers.gradleProperty("kuthuri.tdlib.hostLibs").orNull?.let {

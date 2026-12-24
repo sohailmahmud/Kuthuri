@@ -80,6 +80,10 @@ jobs:
           export TEST_RUNNER_SCREENSHOTS="$GITHUB_WORKSPACE/build/screenshots"
           xcodebuild test -project Kuthuri.xcodeproj -scheme Kuthuri -destination "id=$device" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000
+          # Again with a pretend Telegram, to see the screens with something in them.
+          xcodebuild test -project Kuthuri.xcodeproj -scheme Kuthuri -destination "id=$device" -only-testing:KuthuriTests/SampleTests \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000 \
+            KUTHURI_SAMPLE=true SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG SAMPLE"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: build/screenshots, if-no-files-found: ignore }

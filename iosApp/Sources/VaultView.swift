@@ -12,7 +12,6 @@ struct VaultView: View {
     @StateObject private var messages = Observed<any Message>(kuthuri.vault.messages)
     @State private var isChangingPassword = false
     @State private var shown: VaultItem?
-    @Environment(\.scenePhase) private var phase
 
     private var vault: AppleVault { kuthuri.vault }
     private var isBusy: Bool { busy.value ?? false }
@@ -35,10 +34,10 @@ struct VaultView: View {
                     }
                 }
             }
-            .hidden(from: phase)
+            .hiddenInAppSwitcher()
         }
-        .sheet(item: $shown) { item in ItemView(item: item, isBusy: busy, messages: messages).hidden(from: phase) }
-        .hidden(from: phase)
+        .sheet(item: $shown) { item in ItemView(item: item, isBusy: busy, messages: messages).hiddenInAppSwitcher() }
+        .hiddenInAppSwitcher()
         // Locked while something was open.
         .onReceive(status.$value) { now in
             if !(now is VaultStatusUnlocked) {
@@ -93,7 +92,7 @@ struct VaultView: View {
                                 }
                             }
                         }
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                     }
                 }
                 .listStyle(.plain)
@@ -123,16 +122,25 @@ struct VaultView: View {
 
 private extension View {
     /// Keeps the vault out of the pictures that the app switcher shows.
-    func hidden(from phase: ScenePhase) -> some View {
-        overlay {
-            if phase != .active {
-                ZStack {
-                    Color(.systemBackground)
-                    Image(systemName: "lock").font(.largeTitle).foregroundStyle(.secondary)
+    func hiddenInAppSwitcher() -> some View { modifier(Cover()) }
+}
+
+private struct Cover: ViewModifier {
+    @State private var isActive = UIApplication.shared.applicationState != .background
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if !isActive {
+                    ZStack {
+                        Color(.systemBackground)
+                        Image(systemName: "lock").font(.largeTitle).foregroundStyle(.secondary)
+                    }
+                    .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
             }
-        }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isActive = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isActive = true }
     }
 }
 

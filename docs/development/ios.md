@@ -50,7 +50,9 @@ On a Mac with Xcode, and `cmake`, `ninja`, `gperf`, `openssl@3` and `xcodegen` f
    ```
 
 `Observed` follows a Kotlin flow from a view. It casts the values, so the compiler does not notice a wrong type there.
-`ScreenTests` does. It also saves a picture of each screen, which the workflow keeps as `screenshots`.
+`ScreenTests` does. `SampleTests` goes from signing in to a filled library and vault, in a separate build of the app that has the
+pretend Telegram of the shared tests in place of TDLib (`KUTHURI_SAMPLE=true` and the Swift condition `SAMPLE`). Both save pictures
+of the screens, which the workflow keeps as `screenshots`.
 
 The [iOS workflow](../../.github/workflows/ios.yml) does this in a simulator on every push that touches shared code.
 

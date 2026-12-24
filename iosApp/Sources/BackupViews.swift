@@ -173,7 +173,7 @@ private struct BackupEditor: View {
                 let isOn = now.filter.categories.contains(category)
                 Button { backups.toggleCategory(category: category) } label: {
                     HStack {
-                        Text(label).foregroundStyle(.primary)
+                        Text(label).foregroundStyle(Color.primary)
                         Spacer()
                         if isOn { Image(systemName: "checkmark") }
                     }
@@ -185,7 +185,7 @@ private struct BackupEditor: View {
             TextField("Only files named", text: $included, axis: .vertical)
             TextField("Skip files and folders named", text: $excluded, axis: .vertical)
         } header: { Text("Names") } footer: {
-            Text("First the files to include, then what to skip. One per line. * stands for any text, as in *.pdf. The pattern .* skips hidden files.")
+            Text(verbatim: "First the files to include, then what to skip. One per line. * stands for any text, as in *.pdf. The pattern .* skips hidden files.")
         }
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
