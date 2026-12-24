@@ -21,6 +21,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlin.time.measureTime
 import kotlinx.coroutines.Dispatchers
@@ -258,11 +260,18 @@ class ConvergenceTest {
             (0 until count).flatMap {
                 listOf(Change("f$it", "f.folder", "d${it % 500}", 1, DeviceId("z")), Change("f$it", "f.favorite", "1", 1, DeviceId("z")))
             }
-        val merge = measureTime { device.journal.merge(device.account, changes) }
-        val files = measureTime { (0 until count).chunked(200).forEach { ids -> device.know(ids.map { version("f$it") }) } }
-        println("merge 100,500 changes: $merge")
-        println("same for 50,000 files: $files")
+        val merge = changes.chunked(1_000).map { batch -> measureTime { device.journal.merge(device.account, batch) } }
+        val files = (0 until count).chunked(200).map { ids -> measureTime { device.know(ids.map { version("f$it") }) } }
         assertEquals(100, device.library.observeFiles(device.account, FileQuery(FileScope.In(FolderId("d7")), limit = 999)).first().size)
-        assertTrue((merge + files).inWholeSeconds < 60)
+        for ((what, times) in listOf("100,500 changes" to merge, "50,000 files" to files)) {
+            // The first batch prepares the statements and is not counted. Medians, because the machine has other work too.
+            val some = (times.size - 1) / 5
+            val first = times.drop(1).take(some).sorted()[some / 2]
+            val last = times.takeLast(some).sorted()[some / 2]
+            println("$what: ${times.fold(Duration.ZERO, Duration::plus)}, a batch took $first at first and $last at the end")
+            assertTrue(last < first * 4, "$what became slower as the library grew: $first, then $last")
+        }
+        // Many times what it takes, as test machines can be slow and busy.
+        assertTrue((merge + files).fold(Duration.ZERO, Duration::plus) < 5.minutes)
     }
 }
