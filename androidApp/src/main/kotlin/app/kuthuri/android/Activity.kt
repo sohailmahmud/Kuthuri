@@ -97,7 +97,7 @@ private fun Job(job: TransferJob, viewModel: ExplorerViewModel) {
     // Its details are only readable in the vault.
     val isSealed = job.version.sealed != null
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))) { if (isSealed) PlaceholderIcon(R.drawable.i_door) else Preview(job.version, viewModel) }
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))) { if (isSealed) PlaceholderIcon(R.drawable.i_lock) else Preview(job.version, viewModel) }
         Column(Modifier.weight(1f)) {
             Text(if (isSealed) stringResource(R.string.vault_file) else job.version.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             Note(describe(job), isProblem = job.state == TransferState.FAILED)

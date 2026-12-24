@@ -23,10 +23,12 @@ struct VaultView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Vault")
+                // The system's title stays black on an iPad, so the door has its own.
+                .navigationTitle(isLocked ? "" : "Vault")
+                .navigationBarTitleDisplayMode(isLocked ? .inline : .large)
                 .overlay(alignment: .top) { if isBusy { ProgressView().padding(8).background(.regularMaterial, in: Circle()) } }
         }
-        .messages(messages)
+        .messages(messages, resetWith: isLocked)
         // The other side of the door.
         .environment(\.colorScheme, isLocked ? .dark : scheme)
         .toolbarColorScheme(isLocked ? .dark : nil, for: .tabBar, .navigationBar)
@@ -169,6 +171,11 @@ private extension View {
     func hiddenInAppSwitcher() -> some View { modifier(Cover()) }
 }
 
+private extension View {
+    /// Without the card that a form draws behind its lines.
+    func asWholeRow() -> some View { frame(maxWidth: .infinity).listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+}
+
 private struct Cover: ViewModifier {
     @State private var isActive = UIApplication.shared.applicationState != .background
 
@@ -200,10 +207,14 @@ private struct NewPassword: View {
             SecureField("Password", text: $password).textContentType(.newPassword)
             SecureField("Repeat password", text: $repeated).textContentType(.newPassword)
             if !repeated.isEmpty && password != repeated { Problem("The passwords differ").font(.footnote) }
-            Button(action) { onChosen(password) }
-                .disabled(isBusy || password != repeated || password.count < shortestPassword)
         } footer: {
             Text("At least \(shortestPassword) characters. Several unrelated words are easier to remember and harder to guess.")
+        }
+        Section {
+            Button(action) { onChosen(password) }
+                .buttonStyle(BigButton())
+                .disabled(isBusy || password != repeated || password.count < shortestPassword)
+                .asWholeRow()
         }
     }
 }
@@ -224,6 +235,8 @@ private struct Unlock: View {
             GeometryReader { space in
                 ScrollView {
                     VStack(spacing: 14) {
+                        Text("Vault").font(.largeTitle.bold()).foregroundStyle(.white).accessibilityAddTraits(.isHeader)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Spacer(minLength: 24)
                         Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(Color.deep)
                             .frame(width: 84, height: 84).background(Color.cream, in: Circle()).accessibilityHidden(true)
@@ -249,7 +262,8 @@ private struct Unlock: View {
                     }
                     .disabled(isBusy)
                     .multilineTextAlignment(.center)
-                    .padding(24)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
                     .frame(maxWidth: 480, minHeight: space.size.height)
                     .frame(maxWidth: .infinity)
                 }
@@ -306,12 +320,12 @@ private struct RecoveryKeyView: View {
                 }
                 Section { Text(lines).font(.body.monospaced().weight(.semibold)).lineSpacing(8).frame(maxWidth: .infinity).padding(.vertical, 8) }
                 Section { Toggle("I have kept it safe", isOn: $isKept) }
+                Section {
+                    Button("Continue") { kuthuri.vault.recoveryKeyKept() }.buttonStyle(BigButton()).disabled(!isKept).asWholeRow()
+                }
             }
             .navigationTitle("Recovery key")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("OK") { kuthuri.vault.recoveryKeyKept() }.disabled(!isKept) }
-            }
         }
         // Leaving by accident would lose the key.
         .interactiveDismissDisabled()

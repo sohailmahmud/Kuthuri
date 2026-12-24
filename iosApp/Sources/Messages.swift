@@ -4,6 +4,7 @@ import SwiftUI
 /// Shows the shared code's messages, one at a time, at the bottom of a screen.
 struct Messages: ViewModifier {
     let latest: Observed<any Message>
+    let resetWith: Bool
     @State private var text: String?
 
     func body(content: Content) -> some View {
@@ -29,6 +30,8 @@ struct Messages: ViewModifier {
                 text = new
                 UIAccessibility.post(notification: .announcement, argument: new)
             }
+            // What was said before no longer fits.
+            .onChange(of: resetWith) { _ in text = nil }
             .task(id: text) {
                 guard text != nil else { return }
                 try? await Task.sleep(for: .seconds(4))
@@ -39,7 +42,9 @@ struct Messages: ViewModifier {
 
 extension View {
     /// Each message reaches one observer only, so screens over others share theirs.
-    func messages(_ latest: Observed<any Message>) -> some View { modifier(Messages(latest: latest)) }
+    func messages(_ latest: Observed<any Message>, resetWith: Bool = false) -> some View {
+        modifier(Messages(latest: latest, resetWith: resetWith))
+    }
 }
 
 private let unreadable = "The file could not be read"

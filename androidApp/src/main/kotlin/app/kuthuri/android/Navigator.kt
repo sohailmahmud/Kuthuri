@@ -20,7 +20,7 @@ import app.kuthuri.vault.VaultItem
 enum class Area(@DrawableRes val icon: Int, val label: Int) {
     PHOTOS(R.drawable.i_photo, R.string.photos),
     FILES(R.drawable.i_folder, R.string.files),
-    VAULT(R.drawable.i_door, R.string.vault),
+    VAULT(R.drawable.i_lock, R.string.vault),
     SEARCH(R.drawable.i_search, R.string.search),
 }
 

@@ -88,7 +88,7 @@ fun VaultPage(status: VaultStatus?, viewModel: VaultViewModel, onOpen: (VaultIte
         status == null -> Unit
         status is VaultStatus.NotSetUp -> Form(R.string.vault) {
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-                Symbol(R.drawable.i_door, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
+                Symbol(R.drawable.i_lock, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Group { Line(stringResource(R.string.vault_explanation)) }
             NewPassword(R.string.create_vault, isBusy, viewModel::create)
@@ -159,7 +159,7 @@ private fun Locked(vaultId: String, isBusy: Boolean, viewModel: VaultViewModel) 
         ) {
             Text(stringResource(R.string.vault), Modifier.fillMaxWidth().semantics { heading() }, Color.White, style = MaterialTheme.typography.headlineLarge)
             Box(Modifier.padding(vertical = 24.dp).size(84.dp).background(Cream, CircleShape), Alignment.Center) {
-                if (isBusy) CircularProgressIndicator(Modifier.size(34.dp), Deep) else Symbol(R.drawable.i_key, Modifier.size(38.dp), tint = Deep)
+                if (isBusy) CircularProgressIndicator(Modifier.size(34.dp), Deep) else Symbol(R.drawable.i_lock, Modifier.size(38.dp), tint = Deep)
             }
             Column(Modifier.widthIn(max = 480.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
                 Text(
@@ -237,7 +237,7 @@ private fun Contents(vaultId: String, isBusy: Boolean, viewModel: VaultViewModel
                     Entry(R.string.add_files, R.drawable.i_doc) { pick.launch(arrayOf("*/*")) },
                 ),
             )
-            PillButton(R.drawable.i_door, R.string.lock_vault, onClick = viewModel::lock)
+            PillButton(R.drawable.i_lock, R.string.lock_vault, onClick = viewModel::lock)
         }
         Pill {
             PillMenu(

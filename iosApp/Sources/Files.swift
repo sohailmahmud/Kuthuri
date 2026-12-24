@@ -107,7 +107,7 @@ struct FolderLine: View {
                 }
                 Spacer()
                 if touch.isInTrash && !touch.isSelecting {
-                    Button("Restore") { kuthuri.explorer.restoreFolder(folder: folder) }.buttonStyle(.borderless)
+                    Button("Restore") { kuthuri.explorer.restoreFolder(folder: folder) }.buttonStyle(.borderless).foregroundStyle(Color.accentColor)
                 } else if !touch.isSelecting {
                     Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
@@ -137,7 +137,7 @@ struct FileLine: View {
                 }
                 Spacer()
                 if touch.isInTrash && !touch.isSelecting {
-                    Button("Restore") { kuthuri.explorer.restoreFile(file: file) }.buttonStyle(.borderless)
+                    Button("Restore") { kuthuri.explorer.restoreFile(file: file) }.buttonStyle(.borderless).foregroundStyle(Color.accentColor)
                 } else if file.isFavorite {
                     Image(systemName: "star.fill").font(.footnote).foregroundStyle(.yellow).accessibilityLabel("Favorite")
                 }

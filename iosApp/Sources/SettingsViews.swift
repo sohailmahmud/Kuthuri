@@ -219,7 +219,21 @@ struct SyncView: View {
         List {
             if let now = overview.value {
                 Section {
-                    Text(now.lastSyncedAt.map { "Last synced: \($0.asAge)" } ?? "Not synced yet")
+                    ForEach(Array(now.devices.enumerated()), id: \.offset) { _, device in
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(device.name)
+                                if device.isThisDevice {
+                                    Note("This device")
+                                } else if let seen = device.lastSeenAt {
+                                    Note("Last change \(seen.asAge)")
+                                }
+                            }
+                        } icon: { Image(systemName: "iphone").foregroundStyle(.tint) }
+                    }
+                }
+                Section {
+                    Text(now.lastSyncedAt.map { "Last synced \($0.asAge)" } ?? "Not synced yet")
                     if now.pendingChanges > 0 { Text("\(count(now.pendingChanges, "change")) waiting to be sent") }
                     if now.conflicts > 0 {
                         Button(now.conflicts == 1 ? "1 file needs you to choose a version" : "\(now.conflicts) files need you to choose a version") {
@@ -229,19 +243,7 @@ struct SyncView: View {
                     Button("Sync now") {
                         kuthuri.explorer.syncNow()
                     }
-                }
-                Section("Devices") {
-                    ForEach(Array(now.devices.enumerated()), id: \.offset) { _, device in
-                        VStack(alignment: .leading) {
-                            Text(device.name)
-                            if device.isThisDevice {
-                                Note("This device")
-                            } else if let seen = device.lastSeenAt {
-                                Note("Last change: \(seen.asAge)")
-                            }
-                        }
-                    }
-                }
+                } footer: { Text("Folders, names, tags and favorites are the same on all your devices.") }
             }
         }
         .navigationTitle("Devices")
