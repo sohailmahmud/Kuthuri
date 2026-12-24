@@ -50,6 +50,8 @@ class ExplorerViewModel(
     startWithPhotos = appearance.look.value.startWithPhotos,
     requestTransfers = { TransferWorker.enqueue(app) },
 ) {
+    val navigator = Navigator(this, appearance.look.value.startWithPhotos)
+
     fun add(uris: List<Uri>) = add(uris.asFlow().map(documents::describe))
 
     fun addVersion(file: FileEntry, uri: Uri) = addVersion(file, flowOf(uri).map(documents::describe))

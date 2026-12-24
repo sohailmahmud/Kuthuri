@@ -5,157 +5,314 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.kuthuri.domain.FileCategory
-import app.kuthuri.domain.FileSort
-import app.kuthuri.domain.Folder
-import app.kuthuri.domain.Tag
-import app.kuthuri.shared.Carried
+import app.kuthuri.domain.TransferState
+import app.kuthuri.shared.BackupActivity
 import app.kuthuri.shared.ExplorerState
-import app.kuthuri.shared.LibraryTab
 import app.kuthuri.shared.Listing
-import org.koin.androidx.compose.koinViewModel
+import app.kuthuri.vault.VaultStatus
+import org.koin.compose.viewmodel.koinViewModel
 
-/** A question or form shown over the explorer. */
-private enum class Prompt { NEW_FOLDER, RENAME, TAG, SYNC, BACKUP, IMPORT, VAULT, STORAGE, APPEARANCE, ABOUT, DELETE_SELECTED, EMPTY_TRASH, SIGN_OUT }
-
+/** The main screen: tabs on a phone, a sidebar on a tablet. */
 @Composable
-fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel()) {
+fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel(), vault: VaultViewModel = koinViewModel()) {
+    val nav = viewModel.navigator
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listing by viewModel.listing.collectAsStateWithLifecycle()
-    val path by viewModel.path.collectAsStateWithLifecycle()
-    val tags by viewModel.tags.collectAsStateWithLifecycle()
-    val overview by viewModel.overview.collectAsStateWithLifecycle()
+    val vaultStatus by vault.status.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
-    var prompt by rememberSaveable { mutableStateOf<Prompt?>(null) }
-    when (prompt) {
-        Prompt.BACKUP -> return BackupScreen({ prompt = null })
-        Prompt.IMPORT -> return ImportScreen({ prompt = null })
-        Prompt.VAULT -> return VaultScreen({ prompt = null })
-        Prompt.APPEARANCE -> return AppearanceScreen({ prompt = null })
-        Prompt.ABOUT -> return AboutScreen({ prompt = null })
-        Prompt.STORAGE -> return StatisticsScreen({ prompt = null }, {
-            prompt = null
-            viewModel.checkStorage()
-        })
-        else -> Unit
-    }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.add(it) }
 
+    LaunchedEffect(listing) { listing?.let(nav::received) }
     LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it.text(context)) } }
-
+    LaunchedEffect(vault) { vault.messages.collect { snackbar.showSnackbar(it.text(context)) } }
+    // "Wrong password" would be confusing on an open vault.
+    LaunchedEffect(vaultStatus) {
+        snackbar.currentSnackbarData?.dismiss()
+        if (vaultStatus !is VaultStatus.Unlocked) nav.vaultItem = null
+    }
     ShareWhenReady(viewModel)
 
-    val folders = path.orEmpty()
-    BackHandler(state != ExplorerState(sort = state.sort, grid = state.grid, limit = state.limit)) {
-        when {
-            state.selection.size > 0 -> viewModel.clearSelection()
-            state.search != null -> viewModel.setSearch(null)
-            state.isFiltered -> {
-                viewModel.setCategory(null)
-                viewModel.setTag(null)
-                viewModel.setConflictsOnly(false)
-            }
-            state.tab != LibraryTab.FILES -> viewModel.open(LibraryTab.FILES)
-            state.folderId != null -> viewModel.open(folders.lastOrNull()?.parentId)
-            else -> viewModel.dropCarried()
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            when {
-                state.selection.size > 0 -> SelectionBar(state, listing, viewModel) { prompt = it }
-                state.search != null -> SearchBar(state.search.orEmpty(), viewModel)
-                else -> MainBar(state, folders, viewModel) { prompt = it }
-            }
-        },
-        bottomBar = {
-            Column {
-                state.carried?.let { CarryBar(it, viewModel) }
-                NavigationBar {
-                    for ((tab, icon, label) in TABS) {
-                        NavigationBarItem(
-                            selected = state.tab == tab,
-                            onClick = { viewModel.open(tab) },
-                            icon = { Icon(painterResource(icon), contentDescription = null) },
-                            // Large text would otherwise break the words, or push the icons out.
-                            label = { Text(stringResource(label), maxLines = 1, autoSize = TextAutoSize.StepBased(5.sp, 12.sp)) },
-                        )
-                    }
-                }
-            }
-        },
-        floatingActionButton = {
-            if (state.tab == LibraryTab.FILES && state.selection.size == 0 && state.carried == null && !state.isFiltered) {
-                AddButton({ pick.launch(arrayOf("*/*")) }, { prompt = Prompt.NEW_FOLDER })
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (state.tab == LibraryTab.TRANSFERS) {
-                TransferList(viewModel)
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val isWide = maxWidth >= 840.dp && maxHeight >= 480.dp
+        val isCovered = nav.sheet != null || state.detailsOf != null || nav.viewed != null || nav.moving != null || nav.vaultItem != null
+        BackHandler(nav.canGoBack, nav::stepBack)
+        // Screen readers must not wander behind a sheet.
+        Box(if (isCovered) Modifier.clearAndSetSemantics {} else Modifier) {
+            // The other side of the door.
+            if (nav.area == Area.VAULT && vaultStatus is VaultStatus.Locked) {
+                LightClock()
+                KuthuriTheme(isDark = true) { Areas(nav, state, isWide, viewModel, vault, vaultStatus) }
             } else {
-                val hasFilters = state.tab == LibraryTab.FILES || state.tab == LibraryTab.PHOTOS
-                if (hasFilters && state.selection.size == 0 && state.carried == null) {
-                    Filters(state, tags.orEmpty(), overview?.conflicts ?: 0, viewModel)
-                }
-                Box(Modifier.weight(1f)) { FileList(state, listing, viewModel) }
+                Areas(nav, state, isWide, viewModel, vault, vaultStatus)
             }
+        }
+        nav.viewed?.let { PhotoViewer(it, viewModel) { nav.viewed = null } }
+        when (nav.sheet) {
+            SheetKind.ACTIVITY -> Sheet({ nav.sheet = null }) { ActivityPage(viewModel) }
+            SheetKind.SETTINGS -> Sheet({ nav.sheet = null }) { SettingsPages(viewModel) }
+            SheetKind.BACKUP -> Sheet({ nav.sheet = null }) { BackupPage(null) }
+            null -> Unit
+        }
+        if (state.detailsOf != null) Sheet({ viewModel.showDetails(null) }) { DetailsPage(viewModel) }
+        nav.vaultItem?.takeIf { vaultStatus is VaultStatus.Unlocked }?.let { Sheet({ nav.vaultItem = null }) { VaultItemPage(it, vault) } }
+        nav.moving?.let { moving ->
+            Sheet({ nav.moving = null }) {
+                MovePage(moving, viewModel) {
+                    nav.moving = null
+                    nav.isSelecting = false
+                }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 84.dp)) {
+            Snackbar(it, shape = RoundedCornerShape(22.dp), containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface)
+        }
+    }
+    nav.prompt?.let { Prompts(it, state, viewModel) { nav.prompt = null } }
+}
+
+@Composable
+private fun Areas(
+    nav: Navigator, state: ExplorerState, isWide: Boolean, viewModel: ExplorerViewModel, vault: VaultViewModel, vaultStatus: VaultStatus?,
+) = Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+    if (isWide) Sidebar(nav, viewModel)
+    Box(Modifier.weight(1f)) {
+        val pages = rememberSaveableStateHolder()
+        val listing = nav.listing
+        CompositionLocalProvider(LocalBottomRoom provides if (isWide && !nav.isSelecting) 0.dp else 74.dp) {
+            // Each page keeps its own scroll position.
+            pages.SaveableStateProvider("${nav.area} ${nav.place}") {
+                when (nav.area) {
+                    Area.PHOTOS -> PhotosPage(state, listing, viewModel)
+                    Area.FILES -> nav.place?.let { PlacePage(it, state, listing, viewModel) } ?: FilesPage(state, listing, !isWide, viewModel)
+                    Area.VAULT -> VaultPage(vaultStatus, vault) { nav.vaultItem = it }
+                    Area.SEARCH -> nav.place?.let { PlacePage(it, state, listing, viewModel) } ?: SearchPage(state, listing, viewModel)
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            if (nav.isSelecting) SelectionActions(nav, state, listing, viewModel) else if (!isWide) Tabs(nav)
+        }
+    }
+}
+
+@Composable
+private fun Tabs(nav: Navigator) = Row(Modifier.widthIn(max = 440.dp).selectableGroup(), Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.weight(1f).floating().padding(4.dp)) { for (area in Area.entries.dropLast(1)) Tab(nav, area, Modifier.weight(1f)) }
+    val isOn = nav.area == Area.SEARCH
+    Box(
+        Modifier.size(62.dp).floating(color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+            .selectable(isOn, role = Role.Tab) { nav.go(Area.SEARCH) },
+        Alignment.Center,
+    ) { Symbol(Area.SEARCH.icon, label = stringResource(Area.SEARCH.label), tint = if (isOn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
+}
+
+@Composable
+private fun Tab(nav: Navigator, area: Area, modifier: Modifier) {
+    val isOn = nav.area == area
+    val colors = MaterialTheme.colorScheme
+    val color = if (isOn) colors.primary else colors.onSurface
+    Column(
+        modifier.clip(CircleShape).background(if (isOn) colors.surfaceContainerHigh else colors.surface).selectable(isOn, role = Role.Tab) { nav.go(area) }
+            .heightIn(min = 54.dp),
+        Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Symbol(area.icon, tint = color)
+        // Large text would otherwise break the words, or push the symbols out.
+        Text(stringResource(area.label), Modifier.padding(horizontal = 6.dp), color, style = MaterialTheme.typography.labelSmall, maxLines = 1, autoSize = TextAutoSize.StepBased(6.sp, 13.sp))
+    }
+}
+
+@Composable
+private fun Sidebar(nav: Navigator, viewModel: ExplorerViewModel) {
+    val folders by viewModel.allFolders.collectAsStateWithLifecycle()
+    val tags by viewModel.tags.collectAsStateWithLifecycle()
+
+    @Composable
+    fun line(icon: Int, label: String, isOn: Boolean, onClick: () -> Unit) {
+        val colors = MaterialTheme.colorScheme
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (isOn) colors.primary else colors.surface)
+                .selectable(isOn, role = Role.Tab, onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 12.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Symbol(icon, tint = if (isOn) colors.onPrimary else colors.primary)
+            Text(label, color = if (isOn) colors.onPrimary else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 
-    state.detailsOf?.let { DetailsSheet(viewModel) }
-    prompt?.let { Prompts(it, state, listing, viewModel) { prompt = null } }
+    @Composable
+    fun title(text: Int) = Text(
+        stringResource(text), Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp), MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.titleSmall,
+    )
+    Column(
+        Modifier.systemBarsPadding().padding(12.dp).width(286.dp).fillMaxHeight().floating(RoundedCornerShape(26.dp))
+            .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 16.dp),
+    ) {
+        for (area in listOf(Area.PHOTOS, Area.VAULT, Area.SEARCH)) line(area.icon, stringResource(area.label), nav.area == area) { nav.go(area) }
+        title(R.string.files)
+        val place = nav.place.takeIf { nav.area == Area.FILES }
+        line(R.drawable.i_files, stringResource(R.string.all_files), nav.area == Area.FILES && place == null) { nav.show(null) }
+        for (one in Place.Fixed.entries.dropLast(1)) line(one.icon, stringResource(one.label), place == one) { nav.show(one) }
+        val top = folders.orEmpty().filter { it.parentId == null }
+        if (top.isNotEmpty()) title(R.string.folders)
+        for (folder in top) line(R.drawable.i_folder, folder.name, (place as? Place.Inside)?.folder?.id == folder.id) { nav.show(Place.Inside(folder)) }
+        if (!tags.isNullOrEmpty()) title(R.string.tags)
+        for (tag in tags.orEmpty()) line(R.drawable.i_tag, tag.name, (place as? Place.Tagged)?.tag?.id == tag.id) { nav.show(Place.Tagged(tag)) }
+    }
+}
+
+/** On every main page, because both concern the whole app. */
+@Composable
+fun AccountButtons(viewModel: ExplorerViewModel, backups: BackupViewModel = koinViewModel()) {
+    val jobs by viewModel.jobs.collectAsStateWithLifecycle()
+    val profiles by backups.profiles.collectAsStateWithLifecycle()
+    val hasFailed = jobs.orEmpty().any { it.state == TransferState.FAILED }
+    val isBusy = jobs.orEmpty().any { it.state == TransferState.QUEUED || it.state == TransferState.RUNNING } ||
+        profiles.orEmpty().any { it.activity == BackupActivity.RUNNING }
+    val status = stringResource(if (hasFailed) R.string.activity_failed else if (isBusy) R.string.activity_busy else R.string.synced)
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.semantics(mergeDescendants = true) { stateDescription = status }) {
+        PillButton(R.drawable.i_cloud, R.string.activity, tint = if (hasFailed) colors.error else if (isBusy) colors.primary else colors.onSurface) {
+            viewModel.navigator.sheet = SheetKind.ACTIVITY
+        }
+    }
+    PillButton(R.drawable.i_person, R.string.settings) { viewModel.navigator.sheet = SheetKind.SETTINGS }
+}
+
+/** While selecting, the bar only ends it. */
+@Composable
+fun SelectionLeading(listing: Listing?, state: ExplorerState, viewModel: ExplorerViewModel) {
+    val files = listing?.files.orEmpty()
+    // Only once everything has been loaded, or it would silently leave some out.
+    if (files.isEmpty() || files.size >= state.limit) return
+    val ids = files.map { it.id }.toSet()
+    val all = state.selection.files.containsAll(ids)
+    Pill { PillText(stringResource(if (all) R.string.select_none else R.string.select_all)) { viewModel.select(ids, !all) } }
+}
+
+@Composable
+fun SelectionTrailing(nav: Navigator) = Pill(isMain = true) {
+    PillText(stringResource(R.string.done), color = MaterialTheme.colorScheme.onPrimary, onClick = nav::endSelecting)
+}
+
+@Composable
+private fun SelectionActions(nav: Navigator, state: ExplorerState, listing: Listing?, viewModel: ExplorerViewModel) {
+    val selection = state.selection
+    val some = selection.size > 0
+    if (nav.place == Place.Fixed.TRASH) {
+        return Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), Arrangement.SpaceBetween) {
+            Pill {
+                PillText(stringResource(R.string.restore), some) {
+                    viewModel.restoreFromTrash(selection)
+                    nav.isSelecting = false
+                }
+            }
+            Pill { PillText(stringResource(R.string.delete_forever), some, MaterialTheme.colorScheme.error) { nav.prompt = Prompt.DeleteSelected } }
+        }
+    }
+    // Folders cannot be copied, shared, tagged or marked as favorites.
+    val onlyFiles = some && selection.folders.isEmpty()
+    val makesFavorite = listing?.files.orEmpty().filter { it.id in selection.files }.any { !it.isFavorite }
+    Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), Arrangement.SpaceBetween) {
+        Pill {
+            PillButton(R.drawable.i_share, R.string.share, onlyFiles) {
+                viewModel.share(selection.files)
+                nav.isSelecting = false
+            }
+        }
+        Pill {
+            PillButton(R.drawable.i_folder, R.string.move, some) { nav.moving = Moving(selection, isCopy = false) }
+            PillButton(R.drawable.i_tag, R.string.add_tag, onlyFiles) { nav.prompt = Prompt.Tag }
+            PillButton(R.drawable.i_star, if (makesFavorite || !onlyFiles) R.string.favorite else R.string.unfavorite, onlyFiles) {
+                viewModel.setFavorite(selection.files, makesFavorite)
+                nav.isSelecting = false
+            }
+            PillButton(R.drawable.i_copy, R.string.copy, onlyFiles) { nav.moving = Moving(selection, isCopy = true) }
+        }
+        Pill {
+            PillButton(R.drawable.i_trash, R.string.move_to_trash, some) {
+                viewModel.trash(selection)
+                nav.isSelecting = false
+            }
+        }
+    }
+}
+
+/** Adds to the folder in sight. */
+@Composable
+fun AddMenu(viewModel: ExplorerViewModel, canAddFolder: Boolean) {
+    val pick = rememberFilePicker(viewModel)
+    PillMenu(
+        R.drawable.i_plus, R.string.add,
+        listOf(
+            Entry(R.string.add_pictures, R.drawable.i_photo) { pick(MEDIA) },
+            Entry(R.string.add_files, R.drawable.i_doc) { pick(arrayOf("*/*")) },
+        ),
+        if (canAddFolder) listOf(Entry(R.string.new_folder, R.drawable.i_folder) { viewModel.navigator.prompt = Prompt.NewFolder }) else emptyList(),
+    )
+}
+
+/** Not Android's photo picker, which removes names and places from photos. */
+val MEDIA = arrayOf("image/*", "video/*")
+
+@Composable
+fun rememberFilePicker(viewModel: ExplorerViewModel): (Array<String>) -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { viewModel.add(it) }
+    return { launcher.launch(it) }
 }
 
 /** Opens the system's share sheet, but only while this screen is showing. */
@@ -178,241 +335,25 @@ private fun ShareWhenReady(viewModel: ExplorerViewModel) {
     }
 }
 
-private val TABS: List<Triple<LibraryTab, Int, Int>> = listOf(
-    Triple(LibraryTab.FILES, R.drawable.ic_folder, R.string.files),
-    Triple(LibraryTab.PHOTOS, R.drawable.ic_photo, R.string.photos),
-    Triple(LibraryTab.FAVORITES, R.drawable.ic_star, R.string.favorites),
-    Triple(LibraryTab.TRASH, R.drawable.ic_delete, R.string.trash),
-    Triple(LibraryTab.TRANSFERS, R.drawable.ic_transfers, R.string.transfers),
-)
-
 @Composable
-private fun Prompts(
-    prompt: Prompt,
-    state: ExplorerState,
-    listing: Listing?,
-    viewModel: ExplorerViewModel,
-    onDone: () -> Unit,
-) {
-    val files = state.selection.files
+private fun Prompts(prompt: Prompt, state: ExplorerState, viewModel: ExplorerViewModel, onDone: () -> Unit) {
+    val nav = viewModel.navigator
     when (prompt) {
-        Prompt.NEW_FOLDER -> NameDialog(R.string.new_folder, "", onDone, viewModel::createFolder)
-        Prompt.RENAME -> {
-            val folder = listing?.folders?.find { it.id in state.selection.folders }
-            val file = listing?.files?.find { it.id in files }
-            NameDialog(R.string.rename, folder?.name ?: file?.name.orEmpty(), onDone) { name ->
-                when {
-                    folder != null -> viewModel.renameFolder(folder.id, name)
-                    file != null -> {
-                        viewModel.renameFile(file.id, name)
-                        viewModel.clearSelection()
-                    }
-                }
-            }
+        Prompt.NewFolder -> NameDialog(R.string.new_folder, "", onDone, viewModel::createFolder)
+        is Prompt.RenameFile -> NameDialog(R.string.rename, prompt.file.name, onDone) { viewModel.renameFile(prompt.file.id, it) }
+        is Prompt.RenameFolder -> NameDialog(R.string.rename, prompt.folder.name, onDone) { viewModel.renameFolder(prompt.folder.id, it) }
+        Prompt.Tag -> NameDialog(R.string.add_tag, "", onDone) {
+            viewModel.addTag(state.selection.files, it)
+            nav.isSelecting = false
         }
-        Prompt.TAG -> NameDialog(R.string.add_tag, "", onDone) { viewModel.addTag(files, it) }
-        Prompt.SYNC -> SyncSheet(viewModel, onDone)
-        Prompt.BACKUP, Prompt.IMPORT, Prompt.VAULT, Prompt.STORAGE, Prompt.APPEARANCE, Prompt.ABOUT -> Unit // Fills the screen instead.
-        Prompt.DELETE_SELECTED -> DeleteDialog(onDone) { viewModel.deleteForever(state.selection) }
-        Prompt.EMPTY_TRASH -> DeleteDialog(onDone) { viewModel.deleteForever(null) }
-        Prompt.SIGN_OUT -> ConfirmDialog(
-            R.string.sign_out_question, R.string.sign_out_explanation, R.string.sign_out, onDone, viewModel::signOut,
-        )
+        Prompt.DeleteSelected -> DeleteDialog(R.string.delete_forever, onDone) {
+            viewModel.deleteForever(state.selection)
+            nav.isSelecting = false
+        }
+        Prompt.EmptyTrash -> DeleteDialog(R.string.empty_trash_action, onDone) { viewModel.deleteForever(null) }
     }
 }
 
 @Composable
-private fun DeleteDialog(onDone: () -> Unit, onConfirm: () -> Unit) = ConfirmDialog(
-    R.string.delete_forever_question, R.string.delete_forever_explanation, R.string.delete_forever, onDone, onConfirm,
-)
-
-@Composable
-private fun BarButton(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit) =
-    IconButton(onClick) { Icon(painterResource(icon), stringResource(label)) }
-
-/** A button that opens a menu. Choosing an entry closes it. */
-@Composable
-fun Menu(entries: List<Pair<Int, () -> Unit>>) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        BarButton(R.drawable.ic_more, R.string.more) { open = true }
-        DropdownMenu(open, { open = false }) {
-            for ((label, action) in entries) {
-                DropdownMenuItem({ Text(stringResource(label)) }, {
-                    open = false
-                    action()
-                })
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: ExplorerViewModel, ask: (Prompt) -> Unit) {
-    val folder = path.lastOrNull().takeIf { state.tab == LibraryTab.FILES }
-    val title = folder?.name ?: stringResource(
-        if (state.tab == LibraryTab.FILES) R.string.app_name else TABS.first { it.first == state.tab }.third,
-    )
-    TopAppBar(
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        navigationIcon = {
-            if (folder != null) BarButton(R.drawable.ic_back, R.string.back) { viewModel.open(folder.parentId) }
-        },
-        actions = {
-            when (state.tab) {
-                LibraryTab.FILES, LibraryTab.PHOTOS, LibraryTab.RECENT, LibraryTab.FAVORITES -> {
-                    BarButton(R.drawable.ic_search, R.string.search) { viewModel.setSearch("") }
-                    Menu(
-                        // The timeline has an order and a layout of its own.
-                        (if (state.tab == LibraryTab.PHOTOS) emptyList() else listOf(
-                            (if (state.grid) R.string.list_view else R.string.grid_view) to
-                                { viewModel.setGrid(!state.grid) },
-                            R.string.sort_name to { viewModel.setSort(FileSort.NAME) },
-                            R.string.sort_added to { viewModel.setSort(FileSort.ADDED) },
-                            R.string.sort_size to { viewModel.setSort(FileSort.SIZE) },
-                        )) + listOf(
-                            R.string.vault to { ask(Prompt.VAULT) },
-                            R.string.backup to { ask(Prompt.BACKUP) },
-                            R.string.import_files to { ask(Prompt.IMPORT) },
-                            R.string.sync to { ask(Prompt.SYNC) },
-                            R.string.storage to { ask(Prompt.STORAGE) },
-                            R.string.appearance to { ask(Prompt.APPEARANCE) },
-                            R.string.about to { ask(Prompt.ABOUT) },
-                            R.string.sign_out to { ask(Prompt.SIGN_OUT) },
-                        ),
-                    )
-                }
-                LibraryTab.TRASH -> TextButton({ ask(Prompt.EMPTY_TRASH) }) { Text(stringResource(R.string.empty_trash_action)) }
-                LibraryTab.TRANSFERS ->
-                    TextButton(viewModel::clearFinished) { Text(stringResource(R.string.clear_finished)) }
-            }
-        },
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SearchBar(initial: String, viewModel: ExplorerViewModel) {
-    val field = rememberTextFieldState(initial)
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        snapshotFlow { field.text.toString() }.collect(viewModel::setSearch)
-    }
-    TopAppBar(
-        title = {
-            TextField(field, Modifier.fillMaxWidth().focusRequester(focus), placeholder = {
-                Text(stringResource(R.string.search_hint))
-            })
-        },
-        navigationIcon = { BarButton(R.drawable.ic_back, R.string.back) { viewModel.setSearch(null) } },
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SelectionBar(state: ExplorerState, listing: Listing?, viewModel: ExplorerViewModel, ask: (Prompt) -> Unit) {
-    val selection = state.selection
-    TopAppBar(
-        title = { Text(stringResource(R.string.selected_count, selection.size)) },
-        navigationIcon = { BarButton(R.drawable.ic_close, R.string.close, viewModel::clearSelection) },
-        actions = {
-            if (state.tab == LibraryTab.TRASH) {
-                TextButton({ viewModel.restoreFromTrash(selection) }) { Text(stringResource(R.string.restore)) }
-                BarButton(R.drawable.ic_delete, R.string.delete_forever) { ask(Prompt.DELETE_SELECTED) }
-                return@TopAppBar
-            }
-            BarButton(R.drawable.ic_delete, R.string.move_to_trash) { viewModel.trash(selection) }
-            Menu(
-                buildList {
-                    add(R.string.move to { viewModel.pickUp(selection, isCopy = false) })
-                    if (selection.size == 1) add(R.string.rename to { ask(Prompt.RENAME) })
-                    // Folders cannot be copied, tagged or marked as favorites.
-                    if (selection.folders.isEmpty()) {
-                        add(R.string.share to { viewModel.share(selection.files) })
-                        add(R.string.copy to { viewModel.pickUp(selection, isCopy = true) })
-                        add(R.string.add_tag to { ask(Prompt.TAG) })
-                        val favorite = listing?.files.orEmpty().filter { it.id in selection.files }.any { !it.isFavorite }
-                        add((if (favorite) R.string.favorite else R.string.unfavorite) to
-                            { viewModel.setFavorite(selection.files, favorite) })
-                    }
-                },
-            )
-        },
-    )
-}
-
-@Composable
-private fun CarryBar(carried: Carried, viewModel: ExplorerViewModel) {
-    Surface(tonalElevation = 6.dp) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween) {
-            TextButton(viewModel::dropCarried) { Text(stringResource(R.string.cancel)) }
-            TextButton(viewModel::putDown) {
-                Text(stringResource(if (carried.isCopy) R.string.copy_here else R.string.move_here))
-            }
-        }
-    }
-}
-
-@Composable
-private fun AddButton(onAddFiles: () -> Unit, onNewFolder: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        ExtendedFloatingActionButton(
-            text = { Text(stringResource(R.string.add)) },
-            // The button hides its text from screen readers and relies on this label.
-            icon = { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add)) },
-            onClick = { open = true },
-        )
-        DropdownMenu(open, { open = false }) {
-            for ((label, action) in listOf(R.string.add_files to onAddFiles, R.string.new_folder to onNewFolder)) {
-                DropdownMenuItem({ Text(stringResource(label)) }, {
-                    open = false
-                    action()
-                })
-            }
-        }
-    }
-}
-
-@Composable
-private fun Filters(state: ExplorerState, tags: List<Tag>, conflicts: Int, viewModel: ExplorerViewModel) {
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        Arrangement.spacedBy(8.dp),
-    ) {
-        if (state.tab == LibraryTab.PHOTOS) {
-            CategoryChips(state, CATEGORIES.take(2), viewModel)
-            return@Row
-        }
-        // Kept while selected, so that the filter can be switched off after the last conflict is settled.
-        if (conflicts > 0 || state.conflictsOnly) {
-            FilterChip(
-                state.conflictsOnly, { viewModel.setConflictsOnly(!state.conflictsOnly) },
-                { Text(stringResource(R.string.conflicting)) },
-            )
-        }
-        CategoryChips(state, CATEGORIES, viewModel)
-        for (tag in tags) {
-            val selected = state.tagId == tag.id
-            FilterChip(selected, { viewModel.setTag(tag.id.takeIf { !selected }) }, { Text("#${tag.name}") })
-        }
-    }
-}
-
-@Composable
-private fun CategoryChips(state: ExplorerState, categories: List<Pair<FileCategory, Int>>, viewModel: ExplorerViewModel) {
-    for ((category, label) in categories) {
-        val selected = state.category == category
-        FilterChip(selected, { viewModel.setCategory(category.takeIf { !selected }) }, { Text(stringResource(label)) })
-    }
-}
-
-internal val CATEGORIES = listOf(
-    FileCategory.IMAGE to R.string.images,
-    FileCategory.VIDEO to R.string.videos,
-    FileCategory.DOCUMENT to R.string.documents,
-    FileCategory.AUDIO to R.string.audio,
-    FileCategory.OTHER to R.string.other_files,
-)
+private fun DeleteDialog(action: Int, onDone: () -> Unit, onConfirm: () -> Unit) =
+    ConfirmDialog(R.string.delete_forever_question, R.string.delete_forever_explanation, action, onDone, isDangerous = true, onConfirm = onConfirm)

@@ -59,11 +59,7 @@ import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 
-/** RECENT is only on iOS so far. */
-enum class LibraryTab { FILES, PHOTOS, RECENT, FAVORITES, TRASH, TRANSFERS }
-
-/** Items picked up in one folder, waiting to be put down in another. */
-data class Carried(val items: Selection, val isCopy: Boolean)
+enum class LibraryTab { FILES, PHOTOS, RECENT, FAVORITES, TRASH }
 
 data class ExplorerState(
     val tab: LibraryTab = LibraryTab.FILES,
@@ -76,7 +72,6 @@ data class ExplorerState(
     val sort: FileSort = FileSort.NAME,
     val grid: Boolean = false,
     val selection: Selection = Selection(),
-    val carried: Carried? = null,
     val detailsOf: FileId? = null,
     val limit: Int = PAGE,
 ) {
@@ -211,7 +206,6 @@ open class ExplorerModel(
             selection = Selection(), limit = ExplorerState.PAGE,
             // Tapping the current tab returns to its top.
             folderId = if (tab == it.tab) null else it.folderId,
-            carried = it.carried?.takeIf { _ -> tab == LibraryTab.FILES },
         )
     }
 
@@ -292,22 +286,7 @@ open class ExplorerModel(
 
     fun removeTag(file: FileId, tag: TagId) = act { library.removeTag(it.id, file, tag) }
 
-    fun pickUp(items: Selection, isCopy: Boolean) = state.update {
-        it.copy(
-            tab = LibraryTab.FILES, carried = Carried(items, isCopy), selection = Selection(), detailsOf = null, search = null,
-            category = null, tagId = null, conflictsOnly = false,
-        )
-    }
-
-    fun dropCarried() = state.update { it.copy(carried = null) }
-
-    fun putDown() = act { account ->
-        val (items, isCopy) = state.value.carried ?: return@act
-        put(account, items, state.value.folderId, isCopy)
-        dropCarried()
-    }
-
-    /** Moves or copies at once, without picking up. */
+    /** Moves or copies. */
     fun put(items: Selection, target: FolderId?, isCopy: Boolean) = act {
         put(it, items, target, isCopy)
         clearSelection()

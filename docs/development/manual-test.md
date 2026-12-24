@@ -6,7 +6,7 @@ spare account.
 1. **Sign in** by phone, code and password. Sign out, then sign in by QR code.
 2. **Channel:** Telegram shows one private channel, "Kuthuri Storage".
 3. **Upload** a photo, a video, an MP3, a GIF and a file with a non-Latin name. Each arrives as a document.
-4. **Restore** each one and save it. The app reports it as restored and verified.
+4. **Restore** each one and save it. The app reports it as downloaded and checked.
 5. **Duplicates:** add the same file again (already stored), then a renamed copy (no second upload).
 6. **Second device:** sign in elsewhere, or clear the app's data. The same files are listed and restore correctly, and
    no second channel appears.
@@ -63,3 +63,7 @@ spare account.
 37. **Release from the store:** install the internal test version from Google Play and repeat steps 1 to 5. It starts, signs in
     and transfers. This is the only check of the minified app and of TDLib built from source.
 38. **Reporting:** About opens before and after signing in. The report names no file and can be shared.
+39. **Viewer:** open a photo, swipe to others, pinch and tap twice to enlarge, and turn the phone. It becomes sharp once the
+    original is there. A video plays.
+40. **TalkBack:** go through every tab, a sheet, the viewer and the vault. Each button says what it does, and nothing behind
+    an open sheet is read.

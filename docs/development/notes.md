@@ -68,8 +68,11 @@
 
 - **iOS runs the same Telegram code, not a second version of it.** TDLib gives Android Java classes and iOS JSON. A Kotlin copy of the
   classes that are used closes the gap, so what was tested for one is tested for both. The tests run through JSON as well.
-- **Each app has its own screens, but one logic behind them.** Compose on Android and SwiftUI on iOS look and behave as people
-  expect there. The models are common code, so Android's tests cover most of what the iOS screens do.
+- **Both apps have one design, each in its own toolkit.** It follows Apple's guidelines, is built with SwiftUI on iOS and Compose on
+  Android, and its models are common code. Android keeps its back gesture, file pickers, share sheet and system font. Its symbols
+  are drawn for this app, because Apple's may only be used on Apple's systems. `Look.kt` and `Page.kt` hold the parts that every
+  Android screen is made of. The colours do not follow the wallpaper.
+- **Android's sheets are part of the screen, not windows.** Several can lie on top of each other, and they share one message bar.
 - **On iOS the app plans its own work.** `AutomaticWork` works out what is due from the database each time, so it does not matter when
   iOS stops or wakes it.
 

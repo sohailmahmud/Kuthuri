@@ -16,22 +16,29 @@ import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -76,6 +83,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +98,7 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.core.module.dsl.viewModel
@@ -149,7 +158,10 @@ class AppTest {
     }
 
     private fun show(content: @Composable () -> Unit) =
-        compose.setContent { MaterialTheme { Surface { content() } } }
+        compose.setContent {
+            val look by koinInject<Appearance>().look.collectAsState()
+            KuthuriTheme(isDark = look.mode == ThemeMode.DARK) { Surface { content() } }
+        }
 
     /** Any one of [texts]. */
     private fun waitForText(vararg texts: String) =
@@ -170,7 +182,7 @@ class AppTest {
         auth.state.value = AuthState.WaitPhoneNumber(sessionWasRevoked = true)
         show { SignInScreen() }
         screenshot("sign-in-phone")
-        compose.onNodeWithText(app.getString(R.string.phone_number)).performTextInput("+88 01")
+        typeInto(R.string.phone_number, "+88 01")
         compose.onNodeWithText(app.getString(R.string.next)).performClick()
         waitForText("not valid")
         assertEquals("+8801", auth.phone)
@@ -192,6 +204,15 @@ class AppTest {
     @Config(application = Application::class, sdk = [36], qualifiers = "w840dp-h360dp-land-xhdpi")
     fun fitsALowWideScreen() = showMainScreens("wide")
 
+    @Test
+    @Config(application = Application::class, sdk = [36], qualifiers = "w1100dp-h800dp-land-xhdpi")
+    fun showsASidebarOnATablet() {
+        showMainScreens("tablet")
+        clickIcon(R.string.close)
+        clickTab(R.string.favorites)
+        waitForText(app.getString(R.string.empty_favorites))
+    }
+
     /** Each control has to be reachable, by scrolling at most. */
     private fun showMainScreens(name: String) {
         val (viewModel, drain) = openExplorer()
@@ -199,8 +220,9 @@ class AppTest {
         viewModel.addFile("A rather long name for a report about the year.pdf", "report".toByteArray(), "application/pdf")
         waitForJobs(viewModel, 1)
         drain()
-        waitForText("A rather long name")
+        waitFor { viewModel.listing.value?.files?.size == 1 }
         screenshot("$name-explorer")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("A rather long name", substring = true))
         compose.onNodeWithText("A rather long name", substring = true).performClick()
         waitForText(app.getString(R.string.download))
         compose.onNodeWithText(app.getString(R.string.download)).performScrollTo().assertIsDisplayed()
@@ -212,7 +234,22 @@ class AppTest {
     private fun clickIcon(label: Int) = compose.onNodeWithContentDescription(app.getString(label)).performClick()
 
     private fun typeInto(field: Int, text: String) =
-        compose.onNodeWithText(app.getString(field)).performTextReplacement(text)
+        compose.onNodeWithContentDescription(app.getString(field)).performTextReplacement(text)
+
+    private fun clickTab(label: Int) = app.getString(label).let {
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and (hasText(it) or hasContentDescription(it))).performClick()
+    }
+
+    /** Chooses from what appears when something is held. */
+    private fun hold(name: String, action: Int) {
+        compose.onNodeWithText(name).performTouchInput { longClick() }
+        click(action)
+    }
+
+    private fun openSettings(page: Int) {
+        clickIcon(R.string.settings)
+        click(page)
+    }
 
     private fun ExplorerViewModel.addFile(name: String, bytes: ByteArray, type: String) {
         val uri = Uri.parse("content://test/$name")
@@ -233,7 +270,7 @@ class AppTest {
             viewModel = koinViewModel()
             ExplorerScreen(viewModel)
         }
-        waitForText(app.getString(R.string.empty))
+        waitFor { viewModel.navigator.listing != null }
         val account = (coordinator.status.value as StorageStatus.Ready).account
         return viewModel to { runBlocking { engine.drain(account) } }
     }
@@ -261,9 +298,9 @@ class AppTest {
         click(R.string.download)
         waitForJobs(viewModel, 2)
         drain()
-        click(R.string.transfers)
+        clickIcon(R.string.activity)
         waitForText(app.getString(R.string.state_restored))
-        screenshot("transfers")
+        screenshot("activity")
 
         val job = viewModel.jobs.value!!.first { it.outcome?.name == "RESTORED" }
         assertEquals("content", viewModel.shareableUri(job).scheme)
@@ -288,57 +325,66 @@ class AppTest {
         waitForText("notes.txt")
 
         clickIcon(R.string.add)
-        click(R.string.new_folder)
+        screenshot("add-menu")
+        // The page offers it too.
+        compose.onAllNodesWithText(app.getString(R.string.new_folder)).onLast().performClick()
         typeInto(R.string.name, "Holiday")
         click(R.string.ok)
         waitForText("Holiday")
         screenshot("explorer-list")
-        viewModel.setGrid(true)
-        compose.waitForIdle()
-        screenshot("explorer-grid")
 
-        // Move the photo into the folder, by way of its details.
+        // Move the photo into the folder, by way of the viewer and its details.
         compose.onNodeWithText("beach.jpg").performClick()
+        compose.waitForIdle()
+        screenshot("viewer")
+        clickIcon(R.string.details)
         waitForText("800 × 600")
         screenshot("details")
         click(R.string.move)
-        waitForText(app.getString(R.string.move_here))
+        click(R.string.move_elsewhere)
+        waitForText("Holiday")
+        screenshot("move")
         compose.onNodeWithText("Holiday").performClick()
-        waitFor { viewModel.path.value?.size == 1 }
-        click(R.string.move_here)
-        waitForText("beach.jpg")
-        clickIcon(R.string.back)
+        // It is no longer in the place that the viewer was opened from.
+        waitFor { viewModel.navigator.moving == null && viewModel.navigator.viewed == null }
         waitForText("notes.txt")
         compose.onNodeWithText("beach.jpg").assertDoesNotExist()
+        compose.onNodeWithText("Holiday").performClick()
+        waitForText("beach.jpg")
+        screenshot("folder-list")
+        viewModel.setGrid(true)
+        compose.waitForIdle()
+        screenshot("folder-grid")
+        clickIcon(R.string.back)
 
         // Search reaches into folders.
-        clickIcon(R.string.search)
-        compose.onNodeWithText(app.getString(R.string.search_hint)).performTextInput("BEA")
+        clickTab(R.string.search)
+        screenshot("search")
+        typeInto(R.string.search_hint, "BEA")
         waitForText("beach.jpg")
         compose.onNodeWithText("notes.txt").assertDoesNotExist()
-        clickIcon(R.string.back)
+        screenshot("search-results")
+        clickTab(R.string.files)
 
         // Trash the folder and get it back.
         waitForText("Holiday")
-        compose.onNodeWithText("Holiday").performTouchInput { longClick() }
-        clickIcon(R.string.move_to_trash)
+        hold("Holiday", R.string.move_to_trash)
         click(R.string.trash)
         waitForText("Holiday")
-        compose.onNodeWithText("Holiday").performClick()
+        hold("Holiday", R.string.select)
         waitForText(app.getString(R.string.selected_count, 1))
         screenshot("trash")
         click(R.string.restore)
         waitForText(app.getString(R.string.empty_trash))
-        click(R.string.files)
+        clickIcon(R.string.back)
         waitForText("Holiday")
 
         // Delete the note for good.
-        compose.onNodeWithText("notes.txt").performTouchInput { longClick() }
-        clickIcon(R.string.move_to_trash)
+        hold("notes.txt", R.string.move_to_trash)
         click(R.string.trash)
         waitForText("notes.txt")
+        click(R.string.empty_trash_short)
         click(R.string.empty_trash_action)
-        click(R.string.delete_forever)
         waitForText(app.getString(R.string.empty_trash))
         assertEquals(2, provider.size)
         drain()
@@ -375,14 +421,13 @@ class AppTest {
         waitForJobs(viewModel, 2)
         drain()
 
-        clickIcon(R.string.more)
-        click(R.string.sync)
+        openSettings(R.string.devices)
         click(R.string.sync_now)
         waitForText("Tablet")
         waitForText(app.resources.getQuantityString(R.plurals.conflicts, 1, 1))
-        screenshot("sync")
+        screenshot("devices")
         compose.onNodeWithText(app.resources.getQuantityString(R.plurals.conflicts, 1, 1)).performClick()
-        waitForText(app.getString(R.string.choose_version))
+        waitForText("plan.txt")
         screenshot("conflict-list")
         compose.onNodeWithText("plan.txt").performClick()
         waitForText(app.getString(R.string.conflict_explanation))
@@ -413,17 +458,18 @@ class AppTest {
         waitForJobs(viewModel, 4)
         drain()
         waitForText("notes.txt")
-        click(R.string.photos)
+        clickTab(R.string.photos)
         waitForText("November 2026")
         waitForText("July 2025")
         compose.onNodeWithText("notes.txt").assertDoesNotExist()
         compose.waitForIdle()
         screenshot("photos")
-        compose.onAllNodes(hasText(app.getString(R.string.select)))[0].performClick()
+        click(R.string.select)
+        waitForText(app.getString(R.string.selected_count, 0))
+        compose.onAllNodesWithText(app.getString(R.string.select))[0].performClick()
         waitForText(app.getString(R.string.selected_count, 2))
         screenshot("photos-selected")
-        clickIcon(R.string.more)
-        click(R.string.share)
+        clickIcon(R.string.share)
         repeat(2) {
             waitForJobs(viewModel, 5 + it)
             drain()
@@ -435,12 +481,12 @@ class AppTest {
         assertEquals(Intent.ACTION_SEND_MULTIPLE to "image/jpeg", send.action to send.type)
         assertEquals(2, send.clipData!!.itemCount)
 
-        clickIcon(R.string.more)
+        clickIcon(R.string.settings)
+        screenshot("settings")
         click(R.string.storage)
-        waitForText(app.getString(R.string.library_size))
+        waitForText(app.getString(R.string.remote_estimate))
         screenshot("storage")
         clickIcon(R.string.back)
-        clickIcon(R.string.more)
         click(R.string.appearance)
         click(R.string.theme_dark)
         screenshot("appearance")
@@ -467,10 +513,11 @@ class AppTest {
             }
             Uri.parse("content://test/$name")
         }
-        clickIcon(R.string.more)
-        click(R.string.import_files)
-        waitForText(app.getString(R.string.import_zip))
+        openSettings(R.string.import_files)
         screenshot("import")
+        click(R.string.import_photos)
+        waitForText(app.getString(R.string.import_zip))
+        screenshot("import-guide")
         backupViewModel().createZipImport(parts)
         waitForText(app.getString(R.string.import_start))
         typeInto(R.string.name, "Google")
@@ -505,8 +552,7 @@ class AppTest {
     fun keepsAPhotoInTheVault() {
         val (viewModel, drain) = openExplorer()
         scope.launch { viewModel.jobs.collect {} }
-        clickIcon(R.string.more)
-        click(R.string.vault)
+        clickTab(R.string.vault)
         waitForText(app.getString(R.string.create_vault))
         typeInto(R.string.vault_password, "correct horse")
         typeInto(R.string.repeat_password, "correct horse")
@@ -515,7 +561,7 @@ class AppTest {
         waitForText(app.getString(R.string.keep_recovery_key))
         screenshot("vault-recovery-key")
         click(R.string.recovery_key_kept)
-        click(R.string.ok)
+        click(R.string.next)
         waitForText(app.getString(R.string.empty_vault))
 
         val photo = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2F7F6B.toInt()) }
@@ -558,8 +604,7 @@ class AppTest {
         DeviceFiles.photos += DeviceFiles.Photo(2, camera, "/sd/DCIM/Camera/two.jpg", "photo two")
         DeviceFiles.photos += DeviceFiles.Photo(3, arrayOf("8", "Screenshots"), "/sd/Pictures/Screenshots/s.png", "screen")
 
-        clickIcon(R.string.more)
-        click(R.string.backup)
+        openSettings(R.string.backup)
         waitForText(app.getString(R.string.add_backup))
         click(R.string.add_backup)
         click(R.string.add_photos)
@@ -573,7 +618,7 @@ class AppTest {
         backupViewModel().addFolder(tree)
         waitForText("Papers")
         screenshot("backup-editor")
-        compose.onNodeWithText(app.getString(R.string.save_backup)).performScrollTo().performClick()
+        click(R.string.save_backup)
         waitForText(app.getString(R.string.back_up_now))
 
         val account = (koin.get<StorageCoordinator>().status.value as StorageStatus.Ready).account
@@ -590,7 +635,9 @@ class AppTest {
         DeviceFiles.hasTree = false
         runBlocking { engine.run(account, profile.id) }
         waitForText(app.resources.getQuantityString(R.plurals.not_backed_up, 1, 1))
-        screenshot("backup-profiles")
+        screenshot("backup")
+        compose.onNodeWithText(profile.name).performClick()
+        screenshot("backup-profile")
         click(R.string.history)
         waitForText("bad.jpg")
         waitForText("Papers: " + app.getString(R.string.source_missing))
@@ -604,8 +651,7 @@ class AppTest {
     @Test
     fun saysWhatHappensToPhotosBeforeAskingForThem() {
         openExplorer()
-        clickIcon(R.string.more)
-        click(R.string.backup)
+        openSettings(R.string.backup)
         waitForText(app.getString(R.string.add_backup))
         click(R.string.add_backup)
         click(R.string.add_photos)
@@ -620,6 +666,7 @@ class AppTest {
     fun tellsAboutItselfAndSharesAReportWithoutSigningIn() {
         auth.state.value = AuthState.WaitPhoneNumber(sessionWasRevoked = false)
         show { SignInScreen() }
+        screenshot("welcome")
         compose.onNodeWithText(app.getString(R.string.about)).performScrollTo().performClick()
         screenshot("about")
         click(R.string.privacy_policy)
@@ -640,7 +687,31 @@ class AppTest {
         assertTrue("Storage: signed out" in send.getStringExtra(Intent.EXTRA_TEXT)!!)
         clickIcon(R.string.back)
         clickIcon(R.string.back)
-        waitForText(app.getString(R.string.phone_number))
+        waitForText(app.getString(R.string.continue_with_telegram))
+    }
+
+    @Test
+    fun goesBackThroughPlacesAndTabs() {
+        val (viewModel) = openExplorer()
+        val nav = viewModel.navigator
+        assertFalse(nav.canGoBack)
+        clickTab(R.string.search)
+        typeInto(R.string.search_hint, "x")
+        waitForText(app.getString(R.string.no_results))
+        nav.stepBack()
+        waitForText(app.getString(R.string.browse))
+        nav.stepBack()
+        assertEquals(Area.FILES, nav.area)
+        click(R.string.favorites)
+        waitForText(app.getString(R.string.empty_favorites))
+        clickTab(R.string.photos)
+        waitForText(app.getString(R.string.empty_photos))
+        // The other tab kept its place.
+        clickTab(R.string.files)
+        waitForText(app.getString(R.string.empty_favorites))
+        nav.stepBack()
+        waitForText(app.getString(R.string.no_folders))
+        assertFalse(nav.canGoBack)
     }
 
     /** A library someone could have, in the size that Google Play asks for. See docs/release/store.md. */
@@ -667,41 +738,38 @@ class AppTest {
         waitFor { viewModel.listing.value?.files?.size == months.size + documents.size }
         compose.waitForIdle()
         screenshot("store-2-files")
-        click(R.string.photos)
+        clickTab(R.string.photos)
         waitForText("November 2026")
         compose.waitForIdle()
         screenshot("store-1-photos")
-        click(R.string.files)
 
         val koin = KoinPlatform.getKoin()
         val account = (koin.get<StorageCoordinator>().status.value as StorageStatus.Ready).account
         shadowOf(app).grantPermissions(*photoPermissions)
         val camera = arrayOf<Any?>("7", "Camera")
         for (i in 1L..9L) DeviceFiles.photos += DeviceFiles.Photo(i, camera, "/sd/DCIM/Camera/$i.jpg", "photo $i")
-        clickIcon(R.string.more)
-        click(R.string.backup)
+        openSettings(R.string.backup)
         waitForText(app.getString(R.string.add_backup))
         click(R.string.add_backup)
         click(R.string.add_photos)
         waitForText("Camera (9)")
         compose.onNodeWithText("Camera (9)").performClick()
         click(R.string.ok)
-        compose.onNodeWithText(app.getString(R.string.save_backup)).performScrollTo().performClick()
+        click(R.string.save_backup)
         waitForText(app.getString(R.string.back_up_now))
         val profile = runBlocking { koin.get<BackupStore>().profiles(account.id).single() }
         runBlocking { koin.get<BackupEngine>().run(account, profile.id) }
         waitForText(app.resources.getQuantityString(R.plurals.backed_up, 9, 9))
         screenshot("store-3-backup")
         clickIcon(R.string.back)
+        clickIcon(R.string.close)
 
-        clickIcon(R.string.more)
-        click(R.string.vault)
+        clickTab(R.string.vault)
         waitForText(app.getString(R.string.create_vault))
         screenshot("store-4-vault")
-        clickIcon(R.string.back)
-        clickIcon(R.string.more)
-        click(R.string.storage)
-        waitForText(app.getString(R.string.library_size))
+        clickTab(R.string.files)
+        openSettings(R.string.storage)
+        waitForText(app.getString(R.string.remote_estimate))
         screenshot("store-5-storage")
         assertEquals(months.size + documents.size + 9, provider.size)
     }

@@ -17,16 +17,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,8 +49,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            KuthuriTheme {
-                Surface(Modifier.fillMaxSize()) {
+            ChosenTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (hasTelegramCredentials) Root() else Notice(stringResource(R.string.missing_credentials))
                 }
             }
@@ -78,7 +72,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ComponentActivity.KuthuriTheme(appearance: Appearance = koinInject(), content: @Composable () -> Unit) {
+private fun ComponentActivity.ChosenTheme(appearance: Appearance = koinInject(), content: @Composable () -> Unit) {
     val look by appearance.look.collectAsStateWithLifecycle()
     val dark = when (look.mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -90,14 +84,7 @@ private fun ComponentActivity.KuthuriTheme(appearance: Appearance = koinInject()
         val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
         enableEdgeToEdge(bars, bars)
     }
-    val context = LocalContext.current
-    val colors = when {
-        look.wallpaperColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colors, content = content)
+    KuthuriTheme(dark, content)
 }
 
 @Composable
@@ -112,10 +99,10 @@ private fun Root(auth: AuthGateway = koinInject(), coordinator: StorageCoordinat
             StorageStatus.BuildingIndex -> Progress(stringResource(R.string.building_index))
             is StorageStatus.Failed -> {
                 var about by rememberSaveable { mutableStateOf(false) }
-                if (about) return AboutScreen { about = false }
-                Notice(current.message) {
-                    Button(coordinator::retry) { Text(stringResource(R.string.retry)) }
-                    TextButton({ about = true }) { Text(stringResource(R.string.about)) }
+                if (about) return AboutPage { about = false }
+                EmptyPage(stringResource(R.string.no_connection), current.message, Modifier.safeDrawingPadding()) {
+                    BigButton(stringResource(R.string.retry), Modifier.padding(top = 12.dp), onClick = coordinator::retry)
+                    BigButton(stringResource(R.string.about), kind = ButtonKind.QUIET) { about = true }
                 }
             }
             is StorageStatus.Ready -> {
@@ -123,7 +110,7 @@ private fun Root(auth: AuthGateway = koinInject(), coordinator: StorageCoordinat
                 ExplorerScreen()
             }
         }
-        else -> SignInScreen(Modifier.safeDrawingPadding())
+        else -> SignInScreen()
     }
 }
 

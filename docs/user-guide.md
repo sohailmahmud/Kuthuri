@@ -8,16 +8,20 @@ deletes files.
 
 ## Files
 
-- **Add** uploads files or makes a folder. Keep the originals until a file shows up in the list.
-- Touch and hold to select several. Then move, copy, tag, share or trash them.
-- Tap a file for its details. **Download** brings it back and checks it against the original. Find it under Transfers, where
-  you can open it or save it elsewhere.
+The tabs at the bottom are Photos, Files, Vault and Search. The two buttons at the top right open Activity, which shows what is
+being sent and fetched, and Settings.
+
+- **+** uploads files or makes a folder. Keep the originals until a file shows up in the list.
+- Touch and hold a file or folder for what can be done with it. **Select** there marks several, to move, copy, tag, share or
+  trash them together.
+- Tap a photo to see it large, and any other file for its details. **Download** brings it back and checks it against the
+  original. Find it under Activity, where you can open it or save it elsewhere.
 - Trash keeps files until you delete them forever. That also removes them from Telegram.
 - A file can be up to 2 GB.
 
 ## Backup
 
-Open the menu, then **Backup**. Choose photo folders or others, and when it may run. Android decides the exact time. If nothing
+Open Settings, then **Backup**. Choose photo folders or others, and when it may run. Android decides the exact time. If nothing
 happens overnight, open the phone's settings for Kuthuri and allow it to use the battery without restriction. For a large first
 backup, use **Back up now** with the phone charging, and expect it to take days: Telegram limits how fast files can be sent.
 
@@ -35,7 +39,7 @@ open the vault, and there is no reset. Files outside the vault are not encrypted
 
 ## Import
 
-**Import** takes ZIP files, folders, Google Photos exports from takeout.google.com, and chats exported with Telegram Desktop. Choose
+**Import** in Settings takes ZIP files, folders, Google Photos exports from takeout.google.com, and chats exported with Telegram Desktop. Choose
 all parts of an export together.
 
 ## A new or lost phone
@@ -56,4 +60,4 @@ Do not make Kuthuri the only place for anything you cannot do without.
 | There is not enough free space | Files are copied before they are sent. Free some space, and it continues. |
 | No longer in Telegram | The message was deleted in Telegram. The file cannot be brought back. |
 | Your Telegram session was ended | Sign in again. What was waiting is still there. |
-| Anything else | About, Report a problem. Nothing is sent unless you share it. |
+| Anything else | Settings, About and privacy, Report a problem. Nothing is sent unless you share it. |
