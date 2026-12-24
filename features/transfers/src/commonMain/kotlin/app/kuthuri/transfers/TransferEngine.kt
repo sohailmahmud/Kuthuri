@@ -240,7 +240,7 @@ class TransferEngine(
 
     /**
      * Waits until a version is in the local restore directory, and returns where. One that is there already is not
-     * downloaded again. [onQueued] has to see to it that [drain] is called.
+     * downloaded again. [onQueued] has to see to it that [drain] is called. Whoever stops waiting ends the download.
      */
     suspend fun fetch(accountId: AccountId, version: FileVersion, onQueued: () -> Unit): TransferJob {
         transfers.observeJobs(accountId).first().find {
@@ -248,8 +248,16 @@ class TransferEngine(
         }?.takeIf { withContext(io) { fileSystem.exists(it.localPath.toPath()) } }?.let { return it }
         val id = enqueueRestore(accountId, version.id)
         onQueued()
-        val job = transfers.observeJobs(accountId).map { jobs -> jobs.find { it.id == id } }.first { job ->
-            job == null || (job.state != TransferState.QUEUED && job.state != TransferState.RUNNING)
+        val job = try {
+            transfers.observeJobs(accountId).map { jobs -> jobs.find { it.id == id } }.first { job ->
+                job == null || (job.state != TransferState.QUEUED && job.state != TransferState.RUNNING)
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                cancel(id)
+                transfers.clearFinished(id)
+            }
+            throw e
         }
         if (job?.state != TransferState.COMPLETED) {
             throw StorageException.NotFound(job?.lastError ?: "The download was cancelled")
@@ -271,6 +279,12 @@ class TransferEngine(
     /** Deletes a restored copy once it has been exported. */
     suspend fun discardRestored(job: TransferJob) {
         if (job.direction == TransferDirection.RESTORE) discardLocalFiles(job)
+    }
+
+    /** Deletes a restored copy and forgets that there was one. */
+    suspend fun forgetRestored(job: TransferJob) {
+        discardRestored(job)
+        transfers.clearFinished(job.id)
     }
 
     /**
@@ -338,7 +352,7 @@ class TransferEngine(
                 }
                 active.value = Active(job.id, work)
                 // The user may have cancelled between the claim and the line above.
-                if (transfers.find(job.id)?.state == TransferState.CANCELLED) work.cancel()
+                if ((transfers.find(job.id)?.state ?: TransferState.CANCELLED) == TransferState.CANCELLED) work.cancel()
                 work.await()
             }
         } catch (e: CancellationException) {

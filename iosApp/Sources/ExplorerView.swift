@@ -1,238 +1,188 @@
 import Shared
 import SwiftUI
 
-/// Screens and questions shown over the explorer.
-private enum Over: String, Identifiable {
-    case vault, backup, importing, sync, storage, appearance, about
-
-    var id: String { rawValue }
-}
-
-private enum Prompt { case newFolder, rename, tag, deleteSelected, emptyTrash, signOut }
-
-private let tabs: [(LibraryTab, String, String)] = [
-    (.files, "Files", "folder"), (.photos, "Photos", "photo.on.rectangle"), (.favorites, "Favorites", "star"),
-    (.trash, "Trash", "trash"), (.transfers, "Transfers", "arrow.up.arrow.down"),
-]
-
+/// The main screen: tabs on an iPhone, a sidebar on an iPad.
 struct ExplorerView: View {
-    @StateObject private var state = Observed<ExplorerState>(kuthuri.explorer.state)
-    @StateObject private var listing = Observed<Listing>(kuthuri.explorer.listing)
-    @StateObject private var path = Observed<[Folder]>(kuthuri.explorer.path)
-    @StateObject private var tags = Observed<[Tag]>(kuthuri.explorer.tags)
-    @StateObject private var overview = Observed<SyncOverview>(kuthuri.explorer.overview)
-    @StateObject private var sharing = Observed<Shareable>(kuthuri.explorer.sharing)
     @StateObject private var messages = Observed<any Message>(kuthuri.explorer.messages)
-    @State private var over: Over?
-    @State private var prompt: Prompt?
+    @StateObject private var state = Observed<ExplorerState>(kuthuri.explorer.state)
+    @StateObject private var sharing = Observed<Shareable>(kuthuri.explorer.sharing)
+    @ObservedObject private var router = Router.shared
+    @Environment(\.horizontalSizeClass) private var width
 
     private var explorer: AppleExplorer { kuthuri.explorer }
 
+    /// The photo viewer shows a file's details itself.
+    private var showsDetails: Binding<Bool> {
+        Binding(get: { state.value?.detailsOf != nil && router.viewed == nil }, set: { if !$0 { explorer.showFile(file: nil) } })
+    }
+
     var body: some View {
-        if let now = state.value {
-            TabView(selection: Binding(get: { now.tab }, set: { explorer.open(tab: $0) })) {
-                ForEach(tabs, id: \.1) { tab, label, symbol in
-                    NavigationStack {
-                        // All tabs show the same explorer, so only the one in sight has something to show.
-                        if tab == now.tab { page(now) } else { Color.clear }
+        Group { if width == .regular { Sidebar(router: router) } else { tabs } }
+            .messages(messages)
+            .sheet(item: $router.sheet) { sheet in
+                switch sheet {
+                case .activity: ActivityView().messages(messages)
+                case .settings: SettingsView().messages(messages)
+                case let .moving(isCopy):
+                    MoveView(isCopy: isCopy, count: Int(state.value?.selection.size ?? 0), forSelection: true) { target in
+                        explorer.putSelected(target: target, isCopy: isCopy)
+                        router.isSelecting = false
                     }
-                    .tabItem { Label(label, systemImage: symbol) }
-                    .tag(tab)
+                    .messages(messages)
                 }
             }
-            .messages(messages)
-            .sheet(item: $over, content: screen)
-            .sheet(isPresented: Binding(get: { now.detailsOf != nil }, set: { if !$0 { explorer.showFile(file: nil) } })) {
-                DetailsView(messages: messages)
-            }
+            .sheet(isPresented: showsDetails) { DetailsView(messages: messages) }
+            .fullScreenCover(item: $router.viewed) { PhotoViewer(first: $0, messages: messages) }
+            .modifier(Prompts(router: router))
             .onReceive(sharing.$value) { ready in
                 guard let ready else { return }
                 explorer.shared()
                 share(explorer.urls(shareable: ready))
             }
-            .modifier(Prompts(prompt: $prompt))
-        }
     }
 
-    @ViewBuilder private func screen(_ over: Over) -> some View {
-        switch over {
-        case .vault: VaultView()
-        case .backup: BackupsView()
-        case .importing: ImportsView()
-        case .sync: SyncView()
-        case .storage: StatisticsScreen()
-        case .appearance: AppearanceView()
-        case .about: AboutView()
-        }
-    }
-
-    private func page(_ now: ExplorerState) -> some View {
-        content(now)
-            .navigationTitle(title(now))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { bar(now) }
-            .safeAreaInset(edge: .bottom) { if let carried = now.carried { carryBar(carried) } }
-    }
-
-    private var folder: Folder? { path.value?.last }
-
-    private func isInFolder(_ now: ExplorerState) -> Bool { now.tab == .files && now.folderId != nil && !now.isFiltered }
-
-    private func title(_ now: ExplorerState) -> String {
-        if now.selection.size > 0 { return "\(now.selection.size) selected" }
-        if isInFolder(now), let folder { return folder.name }
-        return now.tab == .files ? "Kuthuri" : tabs.first { $0.0 == now.tab }?.1 ?? ""
-    }
-
-    @ViewBuilder private func content(_ now: ExplorerState) -> some View {
-        if now.tab == .transfers {
-            TransfersView()
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: $router.area) {
+                Tab("Photos", systemImage: "photo.on.rectangle", value: Area.photos) { PhotosTab(router: router) }
+                Tab("Files", systemImage: "folder", value: Area.files) { FilesTab(router: router) }
+                Tab("Vault", systemImage: "lock", value: Area.vault) { VaultView() }
+                Tab("Search", systemImage: "magnifyingglass", value: Area.search, role: .search) { SearchTab(router: router) }
+            }
         } else {
-            VStack(spacing: 0) {
-                if (now.tab == .files || now.tab == .photos) && now.selection.size == 0 && now.carried == nil { filters(now) }
-                Files(state: now, listing: listing.value)
-            }
-            .searchable(text: Binding(
-                get: { now.search ?? "" },
-                set: { text in if text != now.search ?? "" { explorer.setSearch(text: text.isEmpty ? nil : text) } }
-            ), prompt: "Search names and tags")
-        }
-    }
-
-    private func filters(_ now: ExplorerState) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-                let conflicts = overview.value?.conflicts ?? 0
-                // Kept while selected, so that the filter can be switched off after the last conflict is settled.
-                if now.tab == .files && (conflicts > 0 || now.conflictsOnly) {
-                    Chip(label: "Needs a choice", isOn: now.conflictsOnly) { explorer.setConflictsOnly(only: !now.conflictsOnly) }
-                }
-                ForEach(now.tab == .photos ? Array(FileCategory.choices.prefix(2)) : FileCategory.choices, id: \.1) { category, label in
-                    let isOn = now.category == category
-                    Chip(label: label, isOn: isOn) { explorer.setCategory(category: isOn ? nil : category) }
-                }
-                if now.tab == .files {
-                    ForEach(tags.value ?? []) { tag in
-                        let isOn = explorer.isChosen(tag: tag)
-                        Chip(label: "#\(tag.name)", isOn: isOn) { explorer.chooseTag(tag: isOn ? nil : tag) }
-                    }
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-        }
-    }
-
-    private func carryBar(_ carried: Carried) -> some View {
-        HStack {
-            Button("Cancel") { explorer.dropCarried() }
-            Spacer()
-            Button(carried.isCopy ? "Copy here" : "Move here") { explorer.putDown() }.buttonStyle(.borderedProminent)
-        }
-        .padding()
-        .background(.bar)
-    }
-
-    @ToolbarContentBuilder private func bar(_ now: ExplorerState) -> some ToolbarContent {
-        ToolbarItemGroup(placement: .navigationBarLeading) {
-            if now.selection.size > 0 {
-                Button("Done") { explorer.clearSelection() }
-            } else if isInFolder(now) {
-                Button("Back", systemImage: "chevron.backward") { explorer.openParent() }
+            TabView(selection: $router.area) {
+                PhotosTab(router: router).tabItem { Label("Photos", systemImage: "photo.on.rectangle") }.tag(Area.photos)
+                FilesTab(router: router).tabItem { Label("Files", systemImage: "folder") }.tag(Area.files)
+                VaultView().tabItem { Label("Vault", systemImage: "lock") }.tag(Area.vault)
+                SearchTab(router: router).tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(Area.search)
             }
         }
-        ToolbarItemGroup(placement: .navigationBarTrailing) {
-            if now.selection.size > 0 {
-                selectionButtons(now)
-            } else if now.tab == .trash {
-                Button("Empty trash") { prompt = .emptyTrash }
-            } else if now.tab == .transfers {
-                Button("Clear finished") { explorer.clearFinished() }
-            } else {
-                if now.tab == .files && now.carried == nil && !now.isFiltered {
-                    AddMenu(newFolder: { prompt = .newFolder }) { files, areCopies in explorer.addFiles(files: files, areCopies: areCopies) }
-                } else if now.tab == .files && now.carried != nil {
-                    Button("New folder", systemImage: "folder.badge.plus") { prompt = .newFolder }
-                }
-                mainMenu(now)
+    }
+}
+
+private struct Sidebar: View {
+    private enum Line: Hashable {
+        case area(Area)
+        case place(Place)
+    }
+
+    @ObservedObject var router: Router
+    @StateObject private var folders = Observed<[Folder]>(kuthuri.explorer.allFolders)
+    @StateObject private var tags = Observed<[Tag]>(kuthuri.explorer.tags)
+
+    private var chosen: Binding<Line?> {
+        Binding {
+            if router.area == .files, let place = router.path.first { return .place(place) }
+            return .area(router.area)
+        } set: { line in
+            switch line {
+            case let .area(area):
+                if area == .files { router.path = [] }
+                router.area = area
+            case let .place(place): router.show(place)
+            case nil: break
             }
         }
     }
 
-    @ViewBuilder private func selectionButtons(_ now: ExplorerState) -> some View {
-        if now.tab == .trash {
-            Button("Restore") { explorer.restoreSelected() }
-            Button("Delete forever", systemImage: "trash", role: .destructive) { prompt = .deleteSelected }
-        } else {
-            Button("Move to trash", systemImage: "trash") { explorer.trashSelected() }
-            Menu {
-                Button("Move", systemImage: "folder") { explorer.pickUpSelected(isCopy: false) }
-                if now.selection.size == 1 { Button("Rename", systemImage: "pencil") { prompt = .rename } }
-                // Folders cannot be copied, tagged or marked as favorites.
-                if !explorer.hasSelectedFolders {
-                    Button("Share", systemImage: "square.and.arrow.up") { explorer.shareSelected() }
-                    Button("Copy", systemImage: "doc.on.doc") { explorer.pickUpSelected(isCopy: true) }
-                    Button("Add tag", systemImage: "tag") { prompt = .tag }
-                    let areFavorites = explorer.areSelectedFavorites
-                    Button(areFavorites ? "Remove favorite" : "Favorite", systemImage: areFavorites ? "star.slash" : "star") {
-                        explorer.favoriteSelected(favorite: !areFavorites)
-                    }
+    var body: some View {
+        NavigationSplitView {
+            List(selection: chosen) {
+                Label("Photos", systemImage: "photo.on.rectangle").tag(Line.area(.photos))
+                Label("Vault", systemImage: "lock").tag(Line.area(.vault))
+                Label("Search", systemImage: "magnifyingglass").tag(Line.area(.search))
+                Section("Files") {
+                    Label("All files", systemImage: "tray.full").tag(Line.area(.files))
+                    ForEach([Place.recent, .favorites, .trash], id: \.self, content: line)
                 }
-            } label: { Label("More options", systemImage: "ellipsis.circle") }
+                let top = (folders.value ?? []).filter { $0.parentId == nil }
+                if !top.isEmpty { Section("Folders") { ForEach(top.map(Place.folder), id: \.self, content: line) } }
+                if let tags = tags.value, !tags.isEmpty { Section("Tags") { ForEach(tags.map(Place.tag), id: \.self, content: line) } }
+            }
+            .navigationTitle("Kuthuri")
+        } detail: {
+            switch router.area {
+            case .photos: PhotosTab(router: router)
+            case .files: FilesTab(router: router)
+            case .vault: VaultView()
+            case .search: SearchTab(router: router)
+            }
         }
     }
 
-    private func mainMenu(_ now: ExplorerState) -> some View {
-        Menu {
-            // The timeline has an order and a layout of its own.
-            if now.tab != .photos {
-                Button(now.grid ? "List view" : "Grid view", systemImage: now.grid ? "list.bullet" : "square.grid.2x2") {
-                    explorer.setGrid(grid: !now.grid)
-                }
-                Picker("Sort", selection: Binding(get: { now.sort }, set: { explorer.setSort(sort: $0) })) {
-                    Text("Sort by name").tag(FileSort.name)
-                    Text("Sort by newest").tag(FileSort.added)
-                    Text("Sort by largest").tag(FileSort.size)
-                }
-                Divider()
-            }
-            Button("Vault", systemImage: "lock") { over = .vault }
-            Button("Backup", systemImage: "arrow.clockwise.icloud") { over = .backup }
-            Button("Import", systemImage: "square.and.arrow.down") { over = .importing }
-            Divider()
-            Button("Devices and sync", systemImage: "arrow.triangle.2.circlepath") { over = .sync }
-            Button("Storage", systemImage: "chart.bar") { over = .storage }
-            Button("Appearance", systemImage: "paintbrush") { over = .appearance }
-            Button("About", systemImage: "info.circle") { over = .about }
-            Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { prompt = .signOut }
-        } label: { Label("More options", systemImage: "ellipsis.circle") }
+    private func line(_ place: Place) -> some View { Label(place.title, systemImage: place.symbol).tag(Line.place(place)) }
+}
+
+/// In every tab, because both concern the whole app.
+struct AccountButtons: View {
+    @ObservedObject var router: Router
+    @StateObject private var jobs = Observed<[TransferJob]>(kuthuri.explorer.jobs)
+    @StateObject private var backups = Observed<[BackupView]>(kuthuri.backups.profiles)
+
+    private var isBusy: Bool {
+        (jobs.value ?? []).contains { $0.state == .queued || $0.state == .running } || (backups.value ?? []).contains { $0.activity == .running }
+    }
+
+    private var hasFailed: Bool { (jobs.value ?? []).contains { $0.state == .failed } }
+
+    var body: some View {
+        Button { router.sheet = .activity } label: {
+            Label("Activity", systemImage: hasFailed ? "exclamationmark.icloud" : isBusy ? "arrow.clockwise.icloud" : "checkmark.icloud")
+        }
+        .accessibilityValue(hasFailed ? "Something failed" : isBusy ? "Transferring" : "Up to date")
+        Button("Settings", systemImage: "person.crop.circle") { router.sheet = .settings }
     }
 }
 
 private struct Prompts: ViewModifier {
-    @Binding var prompt: Prompt?
+    @ObservedObject var router: Router
 
-    private func shows(_ one: Prompt) -> Binding<Bool> {
-        Binding(get: { prompt == one }, set: { if !$0 && prompt == one { prompt = nil } })
+    private func shows(_ matches: @escaping (Prompt) -> Bool) -> Binding<Bool> {
+        Binding(get: { router.prompt.map(matches) ?? false }, set: { if !$0, router.prompt.map(matches) ?? false { router.prompt = nil } })
+    }
+
+    private var isRenaming: Binding<Bool> {
+        shows {
+            switch $0 {
+            case .rename, .renameFile, .renameFolder: return true
+            default: return false
+            }
+        }
+    }
+
+    private var oldName: String {
+        switch router.prompt {
+        case let .renameFile(file): return file.name
+        case let .renameFolder(folder): return folder.name
+        default: return kuthuri.explorer.selectedName ?? ""
+        }
     }
 
     func body(content: Content) -> some View {
-        content
-            .askForName("New folder", isShown: shows(.newFolder)) { kuthuri.explorer.createFolder(name: $0) }
-            .askForName("Rename", isShown: shows(.rename), initial: kuthuri.explorer.selectedName ?? "") {
-                kuthuri.explorer.renameSelected(name: $0)
+        // Read now: the prompt is gone by the time its answer comes.
+        let prompt = router.prompt
+        return content
+            .askForName("New folder", isShown: shows { $0 == .newFolder }) { kuthuri.explorer.createFolder(name: $0) }
+            .askForName("Rename", isShown: isRenaming, initial: oldName) { name in
+                switch prompt {
+                case let .renameFile(file): kuthuri.explorer.rename(file: file, name: name)
+                case let .renameFolder(folder): kuthuri.explorer.renameFolder(folder: folder, name: name)
+                default:
+                    kuthuri.explorer.renameSelected(name: name)
+                    router.isSelecting = false
+                }
             }
-            .askForName("Add tag", isShown: shows(.tag)) { kuthuri.explorer.tagSelected(name: $0) }
-            .confirm("Delete forever?", isShown: shows(.deleteSelected), action: "Delete forever", explanation: deleteExplanation) {
+            .askForName("Add tag", isShown: shows { $0 == .tag }) {
+                kuthuri.explorer.tagSelected(name: $0)
+                router.isSelecting = false
+            }
+            .confirm("Delete forever?", isShown: shows { $0 == .deleteSelected }, action: "Delete forever", explanation: deleteExplanation) {
                 kuthuri.explorer.deleteSelected()
+                router.isSelecting = false
             }
-            .confirm("Delete forever?", isShown: shows(.emptyTrash), action: "Empty trash", explanation: deleteExplanation) {
+            .confirm("Delete forever?", isShown: shows { $0 == .emptyTrash }, action: "Empty trash", explanation: deleteExplanation) {
                 kuthuri.explorer.emptyTrash()
             }
-            .confirm(
-                "Sign out of Telegram?", isShown: shows(.signOut), action: "Sign out",
-                explanation: "Your stored files stay in your Telegram account. So do folders, tags and favorites once they have synced."
-            ) { kuthuri.explorer.signOut() }
     }
 }
 

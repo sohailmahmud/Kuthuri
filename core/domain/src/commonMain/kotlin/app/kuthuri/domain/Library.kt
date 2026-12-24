@@ -92,6 +92,9 @@ data class FileQuery(
     val limit: Int,
 )
 
+/** How many files are directly in each folder, and in the places that are not folders. Folders in the trash count as one. */
+data class LibraryCounts(val inFolder: Map<FolderId, Int> = emptyMap(), val favorites: Int = 0, val trash: Int = 0)
+
 data class Selection(val files: Set<FileId> = emptySet(), val folders: Set<FolderId> = emptySet()) {
     val size get() = files.size + folders.size
 }
@@ -108,6 +111,11 @@ interface FileLibrary {
     fun observeFiles(accountId: AccountId, query: FileQuery): Flow<List<FileEntry>>
 
     fun observeFolders(accountId: AccountId, parentId: FolderId?): Flow<List<Folder>>
+
+    /** All folders that are not in the trash, by name. */
+    fun observeAllFolders(accountId: AccountId): Flow<List<Folder>>
+
+    fun observeCounts(accountId: AccountId): Flow<LibraryCounts>
 
     fun observeTrashedFolders(accountId: AccountId): Flow<List<Folder>>
 

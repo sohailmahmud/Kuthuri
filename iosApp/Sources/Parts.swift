@@ -11,7 +11,7 @@ let biometryName: String = {
     return context.biometryType == .touchID ? "Touch ID" : "Face ID"
 }()
 
-/// A screen of its own, shown over the others.
+/// A screen of its own, shown over the others. What it opens stays inside it.
 struct Page<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
@@ -23,21 +23,9 @@ struct Page<Content: View>: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
                 }
         }
-    }
-}
-
-struct EmptyMessage: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -103,10 +91,11 @@ func share(_ files: [URL]) {
 }
 
 /// A button that adds photos or files. Photos are not among the files on iOS.
-struct AddMenu: View {
-    var newFolder: (() -> Void)?
+struct AddMenu<Content: View>: View {
+    let newFolder: (() -> Void)?
     /// The second value says that the files are copies made for the app.
     let onAdd: ([URL], Bool) -> Void
+    @ViewBuilder let label: Content
     @State private var isChoosingFiles = false
     @State private var isChoosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -116,7 +105,7 @@ struct AddMenu: View {
             Button("Add photos", systemImage: "photo.on.rectangle") { isChoosingPhotos = true }
             Button("Add files", systemImage: "doc.badge.plus") { isChoosingFiles = true }
             if let newFolder { Button("New folder", systemImage: "folder.badge.plus", action: newFolder) }
-        } label: { Label("Add", systemImage: "plus") }
+        } label: { label }
             .fileImporter(isPresented: $isChoosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 if case let .success(files) = result, !files.isEmpty { onAdd(files, false) }
             }
@@ -132,6 +121,16 @@ struct AddMenu: View {
     private func add(_ photo: PhotosPickerItem) async {
         if let copy = try? await photo.loadTransferable(type: PhotoCopy.self) { onAdd([copy.file], true) }
     }
+}
+
+extension AddMenu where Content == Label<Text, Image> {
+    init(newFolder: (() -> Void)? = nil, onAdd: @escaping ([URL], Bool) -> Void) {
+        self.init(newFolder: newFolder, onAdd: onAdd) { Label("Add", systemImage: "plus") }
+    }
+}
+
+extension AddMenu {
+    init(onAdd: @escaping ([URL], Bool) -> Void, @ViewBuilder label: () -> Content) { self.init(newFolder: nil, onAdd: onAdd, label: label) }
 }
 
 private struct PhotoCopy: Transferable {
@@ -156,6 +155,7 @@ private struct PhotoCopy: Transferable {
 struct FilePreview: View {
     let version: FileVersion
     var fits = false
+    var size = Font.body
     @State private var image: UIImage?
 
     private static let images = NSCache<NSString, UIImage>()
@@ -166,9 +166,10 @@ struct FilePreview: View {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: fits ? .fit : .fill)
             } else {
                 Image(systemName: FileCategory.companion.of(mimeType: version.mimeType).symbol)
+                    .font(size)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(.secondarySystemBackground))
+                    .background(Color(.tertiarySystemFill))
             }
         }
         .accessibilityHidden(true)
@@ -219,9 +220,10 @@ struct Chip: View {
         Button(action: action) {
             Text(label)
                 .font(.subheadline)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(isOn ? Color.accentColor.opacity(0.2) : Color(.secondarySystemBackground), in: Capsule())
+                .foregroundStyle(isOn ? Color.onBrand : Color.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(isOn ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])

@@ -32,6 +32,11 @@ extension Int64 {
     var asSize: String { formatted(.byteCount(style: .file)) }
 }
 
+extension Double {
+    /// Seconds, as 1:05.
+    var asLength: String { Duration.seconds(self).formatted(.time(pattern: self < 3_600 ? .minuteSecond : .hourMinuteSecond)) }
+}
+
 extension KotlinInstant {
     var asTime: String { toDate().formatted(date: .abbreviated, time: .shortened) }
     var asAge: String { toDate().formatted(.relative(presentation: .named)) }

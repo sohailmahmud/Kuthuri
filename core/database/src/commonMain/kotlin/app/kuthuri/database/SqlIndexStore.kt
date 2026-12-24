@@ -265,6 +265,10 @@ class SqlIndexStore(
     override suspend fun clearFinished(accountId: AccountId) {
         write { jobs.deleteFinished(accountId.value) }
     }
+
+    override suspend fun clearFinished(id: JobId) {
+        write { jobs.deleteFinishedJob(id.value) }
+    }
 }
 
 private fun Transfer_jobs.toDomain() = TransferJob(

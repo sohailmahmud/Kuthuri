@@ -13,6 +13,7 @@ import app.kuthuri.domain.FileScope
 import app.kuthuri.domain.FileSort
 import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.FolderId
+import app.kuthuri.domain.LibraryCounts
 import app.kuthuri.domain.LibraryException
 import app.kuthuri.domain.LibraryException.Reason
 import app.kuthuri.domain.MediaInfo
@@ -82,6 +83,24 @@ class LibraryTest {
         assertFails(Reason.NOT_FOUND) { folder("x", FolderId("nowhere")) }
         library.renameFolder(account, docs, "DOCS") // Changing only the case is not a clash with itself.
         assertEquals(listOf("DOCS"), folders())
+    }
+
+    @Test
+    fun countsWhatIsInEachPlaceAndListsEveryFolder() = test {
+        val a = folder("a")
+        val b = folder("b", a)
+        val (inA, inB, top) = List(3) { add("$it") }
+        library.move(account, Selection(setOf(inA)), a)
+        library.move(account, Selection(setOf(inB)), b)
+        library.setFavorite(account, setOf(inA, top), true)
+        assertEquals(LibraryCounts(mapOf(a to 1, b to 1), favorites = 2), library.observeCounts(account).first())
+        assertEquals(listOf("a", "b"), library.observeAllFolders(account).first().map { it.name })
+        library.trash(account, Selection(setOf(top), setOf(b)))
+        // The file inside a folder in the trash is part of it.
+        assertEquals(LibraryCounts(mapOf(a to 1), favorites = 1, trash = 2), library.observeCounts(account).first())
+        assertEquals(listOf("a"), library.observeAllFolders(account).first().map { it.name })
+        library.emptyTrash(account)
+        assertEquals(0, library.observeCounts(account).first().trash)
     }
 
     @Test

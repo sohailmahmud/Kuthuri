@@ -261,7 +261,7 @@ private fun MainBar(state: ExplorerState, path: List<Folder>, viewModel: Explore
         },
         actions = {
             when (state.tab) {
-                LibraryTab.FILES, LibraryTab.PHOTOS, LibraryTab.FAVORITES -> {
+                LibraryTab.FILES, LibraryTab.PHOTOS, LibraryTab.RECENT, LibraryTab.FAVORITES -> {
                     BarButton(R.drawable.ic_search, R.string.search) { viewModel.setSearch("") }
                     Menu(
                         // The timeline has an order and a layout of its own.

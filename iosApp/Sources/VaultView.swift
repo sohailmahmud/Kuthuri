@@ -10,18 +10,26 @@ struct VaultView: View {
     @StateObject private var recoveryKey = Observed<String>(kuthuri.vault.recoveryKey)
     @StateObject private var needsPassword = Observed<Bool>(kuthuri.vault.needsNewPassword)
     @StateObject private var messages = Observed<any Message>(kuthuri.vault.messages)
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("vaultGrid") private var isGrid = true
     @State private var isChangingPassword = false
     @State private var shown: VaultItem?
 
     private var vault: AppleVault { kuthuri.vault }
     private var isBusy: Bool { busy.value ?? false }
 
+    private var isLocked: Bool { status.value is VaultStatusLocked }
+
     var body: some View {
-        Page(title: "Vault") {
+        NavigationStack {
             content
+                .navigationTitle("Vault")
                 .overlay(alignment: .top) { if isBusy { ProgressView().padding(8).background(.regularMaterial, in: Circle()) } }
-                .messages(messages)
         }
+        .messages(messages)
+        // The other side of the door.
+        .environment(\.colorScheme, isLocked ? .dark : scheme)
+        .toolbarColorScheme(isLocked ? .dark : nil, for: .tabBar, .navigationBar)
         .sheet(isPresented: Binding(get: { recoveryKey.value != nil }, set: { _ in })) {
             RecoveryKeyView(key: recoveryKey.value ?? "")
         }
@@ -51,6 +59,10 @@ struct VaultView: View {
         switch status.value {
         case is VaultStatusNotSetUp:
             Form {
+                Section {
+                    Image(systemName: "lock.shield").font(.system(size: 46)).foregroundStyle(.tint).frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear).accessibilityHidden(true)
+                }
                 Text("Files in the vault are encrypted on this device before they are sent. Telegram cannot read them or see their names. It still sees how many there are, their approximate sizes and when they were added.\n\nOnly your password or recovery key can open the vault. If you lose both, nobody can get the files back.")
                 NewPassword(action: "Create vault", isBusy: isBusy) { vault.create(password: $0) }
             }
@@ -72,41 +84,73 @@ struct VaultView: View {
     @ViewBuilder private var files: some View {
         if let now = contents.value {
             if now.items.isEmpty && now.unreadable == 0 {
-                EmptyMessage(text: "Files you add here are encrypted before they are sent.")
+                EmptyPage(title: "The vault is empty", text: "Files you add here are encrypted before they are sent.")
+            } else if isGrid {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        damaged(now)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 14, alignment: .top)], spacing: 20) {
+                            ForEach(now.items) { item in
+                                Button { shown = item } label: {
+                                    VStack(spacing: 2) {
+                                        Tile(isSelecting: false, isSelected: false, radius: 18) { SmallImage(item: item) }.padding(.bottom, 5)
+                                        Text(item.info.name).font(.footnote).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.center)
+                                        note(item)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        footer.frame(maxWidth: .infinity)
+                    }
+                    .padding()
+                }
+                .background(Color(.systemGroupedBackground))
             } else {
                 List {
-                    if now.unreadable > 0 {
-                        Problem(now.unreadable == 1
-                            ? "1 file is damaged or belongs to another vault"
-                            : "\(now.unreadable) files are damaged or belong to another vault")
-                    }
-                    ForEach(now.items) { item in
-                        Button { shown = item } label: {
-                            HStack(spacing: 12) {
-                                SmallImage(item: item).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading) {
-                                    Text(item.info.name).lineLimit(1).truncationMode(.middle)
-                                    if item.entry.isAvailable { Note(item.sizeBytes.asSize) } else {
-                                        Problem("No longer in Telegram").font(.footnote)
+                    Section {
+                        damaged(now)
+                        ForEach(now.items) { item in
+                            Button { shown = item } label: {
+                                HStack(spacing: 12) {
+                                    SmallImage(item: item).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.info.name).lineLimit(1).truncationMode(.middle)
+                                        note(item)
                                     }
                                 }
                             }
+                            .foregroundStyle(Color.primary)
                         }
-                        .foregroundStyle(Color.primary)
-                    }
+                    } footer: { footer }
                 }
-                .listStyle(.plain)
             }
         } else {
             Color.clear
         }
     }
 
+    private var footer: some View { Note("Encrypted. Locks by itself soon after you leave the app.") }
+
+    @ViewBuilder private func damaged(_ now: VaultContents) -> some View {
+        if now.unreadable > 0 {
+            Problem(now.unreadable == 1 ? "1 file is damaged or belongs to another vault" : "\(now.unreadable) files are damaged or belong to another vault")
+        }
+    }
+
+    @ViewBuilder private func note(_ item: VaultItem) -> some View {
+        if item.entry.isAvailable { Note(item.sizeBytes.asSize) } else { Problem("No longer in Telegram").font(.footnote) }
+    }
+
     @ToolbarContentBuilder private func bar(_ vaultId: String) -> some ToolbarContent {
         ToolbarItemGroup(placement: .navigationBarTrailing) {
             AddMenu { files, areCopies in vault.addFiles(files: files, areCopies: areCopies) }
+            Button("Lock now", systemImage: "lock") { vault.lock() }
             Menu {
-                Button("Lock now", systemImage: "lock") { vault.lock() }
+                Picker("View", selection: $isGrid) {
+                    Label("Grid", systemImage: "square.grid.2x2").tag(true)
+                    Label("List", systemImage: "list.bullet").tag(false)
+                }
                 Button("Change password", systemImage: "key") { isChangingPassword = true }
                 Button("New recovery key", systemImage: "arrow.clockwise") { vault.replaceRecoveryKey() }
                 if vault.canUseBiometrics {
@@ -168,33 +212,67 @@ private struct Unlock: View {
     let vaultId: String
     let isBusy: Bool
     @State private var isRecovering = false
+    @State private var isTyping = false
     @State private var password = ""
     @State private var key = ""
 
+    private var usesBiometrics: Bool { kuthuri.vault.usesBiometrics(vaultId: vaultId) }
+
     var body: some View {
-        Form {
-            Section {
-                if isRecovering {
-                    Text("Enter the recovery key you kept when the vault was created.")
-                    TextField("Recovery key", text: $key, axis: .vertical)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                } else {
-                    Text("The vault is locked.")
-                    SecureField("Password", text: $password).textContentType(.password).onSubmit(open)
-                }
-                Button("Unlock vault", action: open).disabled(isBusy || (isRecovering ? key : password).isEmpty)
-            }
-            Section {
-                if !isRecovering && kuthuri.vault.usesBiometrics(vaultId: vaultId) {
-                    Button("Use \(biometryName)") {
-                        kuthuri.vault.unlockWithBiometrics(vaultId: vaultId, reason: "Unlock vault")
+        ZStack {
+            Doorway(wall: Color(red: 0.059, green: 0.169, blue: 0.153), frame: Color(red: 0.086, green: 0.251, blue: 0.227), inside: Color(red: 0.043, green: 0.122, blue: 0.110))
+            GeometryReader { space in
+                ScrollView {
+                    VStack(spacing: 14) {
+                        Spacer(minLength: 24)
+                        Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(Color.deep)
+                            .frame(width: 84, height: 84).background(Color.cream, in: Circle()).accessibilityHidden(true)
+                        Spacer(minLength: 24)
+                        Text(isRecovering
+                            ? "Enter the recovery key you kept when the vault was created."
+                            : "Locked. Files in here are encrypted on this device before they are sent.")
+                            .foregroundStyle(.white.opacity(0.85))
+                        if usesBiometrics && !isTyping && !isRecovering {
+                            Button("Unlock with \(biometryName)") {
+                                kuthuri.vault.unlockWithBiometrics(vaultId: vaultId, reason: "Unlock vault")
+                            }
+                            .buttonStyle(BigButton(kind: .onDoor))
+                            quiet("Use password") { isTyping = true }
+                        } else {
+                            field
+                            Button("Unlock", action: open).buttonStyle(BigButton(kind: .onDoor)).disabled((isRecovering ? key : password).isEmpty)
+                            quiet(isRecovering ? "Use password" : "Forgot password") {
+                                isRecovering.toggle()
+                                isTyping = true
+                            }
+                        }
                     }
                     .disabled(isBusy)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .frame(maxWidth: 480, minHeight: space.size.height)
+                    .frame(maxWidth: .infinity)
                 }
-                Button(isRecovering ? "Use password" : "Forgot password") { isRecovering.toggle() }
             }
         }
+    }
+
+    @ViewBuilder private var field: some View {
+        Group {
+            if isRecovering {
+                TextField("Recovery key", text: $key, axis: .vertical).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            } else {
+                SecureField("Password", text: $password).textContentType(.password).onSubmit(open)
+            }
+        }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 50)
+        .foregroundStyle(.white)
+        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+    }
+
+    private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).foregroundStyle(Color.cream).frame(minHeight: 44)
     }
 
     private func open() {
@@ -215,9 +293,19 @@ private struct RecoveryKeyView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Text("Write this down and keep it somewhere safe, away from this device. It opens the vault if you forget the password, and it is not shown again.")
-                Text(lines).font(.body.monospaced())
-                Toggle("I have kept it safe", isOn: $isKept)
+                Section {
+                    VStack(spacing: 10) {
+                        Image(systemName: "key").font(.system(size: 42)).foregroundStyle(.tint).accessibilityHidden(true)
+                        Text("Write this down").font(.title2.bold())
+                        Text("Keep it somewhere safe, away from this device. It opens the vault if you forget the password, and it is not shown again. Without both, nobody can get the files back.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                Section { Text(lines).font(.body.monospaced().weight(.semibold)).lineSpacing(8).frame(maxWidth: .infinity).padding(.vertical, 8) }
+                Section { Toggle("I have kept it safe", isOn: $isKept) }
             }
             .navigationTitle("Recovery key")
             .navigationBarTitleDisplayMode(.inline)
@@ -240,7 +328,7 @@ private struct SmallImage: View {
                 Image(systemName: FileCategory.companion.of(mimeType: item.info.mimeType).symbol)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(.secondarySystemBackground))
+                    .background(Color(.tertiarySystemFill))
             }
         }
         .accessibilityHidden(true)

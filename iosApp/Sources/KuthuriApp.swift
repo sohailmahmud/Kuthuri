@@ -34,7 +34,7 @@ struct KuthuriApp: App {
     @AppStorage(Theme.key) private var theme = Theme.system
 
     var body: some Scene {
-        WindowGroup { Root().preferredColorScheme(theme.scheme) }
+        WindowGroup { Root().tint(.brand).preferredColorScheme(theme.scheme) }
             .onChange(of: phase) { new in
                 switch new {
                 case .active: kuthuri.appeared()
@@ -68,13 +68,11 @@ private struct Root: View {
         case is StorageStatusReady: ExplorerView()
         case is StorageStatusBuildingIndex: Progress(text: "Reading your stored files…")
         case let failed as StorageStatusFailed:
-            VStack(spacing: 24) {
-                Text(failed.message).multilineTextAlignment(.center)
-                Button("Try again") { kuthuri.coordinator.retry() }.buttonStyle(.borderedProminent)
-                Button("About") { isShowingAbout = true }
+            EmptyPage(title: "No connection to your files", text: failed.message) {
+                Button("Try again") { kuthuri.coordinator.retry() }.buttonStyle(BigButton()).padding(.top, 12)
+                Button("About") { isShowingAbout = true }.buttonStyle(BigButton(kind: .quiet))
             }
-            .padding(24)
-            .sheet(isPresented: $isShowingAbout) { AboutView() }
+            .sheet(isPresented: $isShowingAbout) { Page(title: "About") { AboutView() } }
         default: Progress(text: "Finding your storage channel…")
         }
     }
@@ -86,7 +84,7 @@ private struct Progress: View {
     var body: some View {
         VStack(spacing: 24) {
             ProgressView()
-            Text(text)
+            Text(text).foregroundStyle(.secondary)
         }
         .padding(24)
     }

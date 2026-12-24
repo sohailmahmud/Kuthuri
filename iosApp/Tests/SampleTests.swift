@@ -48,6 +48,7 @@ final class SampleTests: XCTestCase {
 
     func testFromSigningInToAFullLibrary() async throws {
         let app = try XCTUnwrap(try scene.windows.first)
+        let router = Router.shared
         let auth = Observed<any AuthState>(kuthuri.auth.state)
         try await wait("the phone number step") { auth.value is AuthStateWaitPhoneNumber }
         kuthuri.signIn.sendPhoneNumber(text: "+49123")
@@ -81,60 +82,89 @@ final class SampleTests: XCTestCase {
         explorer.setFavorite(file: try file("beach.jpg"), favorite: true)
         explorer.addTag(file: try file("beach.jpg"), name: "summer")
         try await wait("the favorite") { listing.value?.files.first { $0.name == "beach.jpg" }?.isFavorite == true }
-        try await picture("3-list", of: app)
-        explorer.setGrid(grid: true)
-        try await picture("4-grid", of: app)
-        explorer.setGrid(grid: false)
+        try await picture("3-files", of: app)
 
+        router.sheet = nil
+        router.isSelecting = true
         explorer.toggleFile(file: try file("beach.jpg"))
         explorer.toggleFile(file: try file("notes.txt"))
-        try await picture("5-selection", of: app)
-        explorer.pickUpSelected(isCopy: false)
-        explorer.openFolder(folder: try XCTUnwrap(listing.value?.folders.first { $0.name == "Holiday" }))
-        try await wait("the empty folder") { listing.value?.files.isEmpty == true }
-        try await picture("6-moving", of: app)
-        explorer.putDown()
+        try await picture("4-selection", of: app)
+        let holiday = try XCTUnwrap(listing.value?.folders.first { $0.name == "Holiday" })
+        router.sheet = .moving(isCopy: false)
+        try await picture("5-move", of: app)
+        explorer.putSelected(target: holiday, isCopy: false)
+        router.sheet = nil
+        router.isSelecting = false
+        try await wait("the files to go") { listing.value?.files.count == 3 }
+        router.open(holiday)
         try await wait("the moved files") { listing.value?.files.count == 2 }
-        try await picture("7-folder", of: app)
+        let notes = try file("notes.txt")
+        try await picture("6-folder-list", of: app)
+        explorer.setGrid(grid: true)
+        try await picture("6-folder-grid", of: app)
+
+        router.area = .photos
+        try await wait("the photos") { listing.value?.files.count == 3 }
+        try await picture("7-photos", of: app)
+        router.isSelecting = true
+        try await picture("7-photos-selecting", of: app)
+        router.isSelecting = false
+        let jobs = Observed<[TransferJob]>(explorer.jobs)
+        let before = jobs.value?.count
+        router.viewed = try file("beach.jpg")
+        try await picture("8-viewer", of: app)
         explorer.showFile(file: try file("beach.jpg"))
-        try await picture("8-details", of: app)
+        try await picture("9-details", of: app)
         // Over the details, which stay open.
         explorer.shareFile(file: try file("beach.jpg"))
         try await wait("the share sheet") { self.top(app) is UIActivityViewController }
-        try await picture("8b-share", of: app)
+        try await picture("9b-share", of: app)
         top(app)?.dismiss(animated: false)
-        explorer.download(version: try file("beach.jpg").version)
         explorer.showFile(file: nil)
-        let jobs = Observed<[TransferJob]>(explorer.jobs)
+        try await Task.sleep(for: .seconds(1))
+        router.viewed = nil
+        try await wait("what was only looked at to go") { jobs.value?.count == before }
+
+        explorer.download(version: try file("beach.jpg").version)
         try await wait("the download") { jobs.value?.contains { $0.direction == .restore && $0.state == .completed } == true }
-        explorer.open(tab: .transfers)
-        try await picture("9-transfers", of: app)
-        explorer.open(tab: .photos)
-        try await wait("the photos") { listing.value?.files.count == 3 }
-        try await picture("10-photos", of: app)
-        explorer.open(tab: .files)
-        try await picture("11-sync", SyncView())
-        try await picture("12-storage", StatisticsScreen())
+        router.sheet = .activity
+        try await picture("10-activity", of: app)
+        router.sheet = .settings
+        try await picture("11-settings", of: app)
+        router.sheet = nil
+        router.searchText = "h"
+        router.area = .search
+        try await wait("what was searched for") { listing.value?.files.count == 1 && listing.value?.folders.count == 1 }
+        try await picture("12-search", of: app)
+        router.area = .files
+        router.show(.trash)
+        explorer.trashFile(file: notes)
+        try await wait("the trash") { listing.value?.files.count == 1 }
+        try await picture("13-trash", of: app)
+        try await picture("14-sync", Page(title: "") { SyncView() })
+        try await picture("15-storage", dark: true, Page(title: "") { StatisticsScreen() })
 
         let vault = kuthuri.vault
         let vaultStatus = Observed<any VaultStatus>(vault.status)
         try await wait("the vault") { vaultStatus.value is VaultStatusNotSetUp }
-        try await picture("13-vault-new", VaultView())
+        router.area = .vault
+        try await picture("16-vault-new", of: app)
         vault.create(password: "correct horse battery")
         let key = Observed<String>(vault.recoveryKey)
         try await wait("the recovery key") { key.value != nil }
-        try await picture("14-recovery-key", VaultView())
+        try await picture("17-recovery-key", of: app)
         vault.recoveryKeyKept()
         vault.addFiles(files: [try photo("passport.jpg", .systemPurple)], areCopies: true)
         let contents = Observed<VaultContents>(vault.contents)
         try await wait("the vault's file") { contents.value?.items.count == 1 }
         XCTAssertEqual(contents.value?.items.first?.info.name, "passport.jpg")
-        try await picture("15-vault", VaultView())
+        try await picture("18-vault", of: app)
         let image = try await vault.image(item: XCTUnwrap(contents.value?.items.first))
         XCTAssertNotNil(image.flatMap { UIImage(data: $0) })
         vault.lock()
         try await wait("the locked vault") { vaultStatus.value is VaultStatusLocked }
-        try await picture("16-vault-locked", VaultView())
+        try await picture("19-vault-locked", of: app)
+        router.reset()
     }
 }
 #endif

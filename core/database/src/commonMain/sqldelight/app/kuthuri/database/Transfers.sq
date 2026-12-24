@@ -80,5 +80,8 @@ DELETE FROM transfer_jobs WHERE id = ?;
 selectUnfinishedPaths:
 SELECT local_path FROM transfer_jobs WHERE state IN ('QUEUED', 'RUNNING', 'FAILED');
 
+deleteFinishedJob:
+DELETE FROM transfer_jobs WHERE id = ? AND state IN ('COMPLETED', 'CANCELLED');
+
 deleteFinished:
 DELETE FROM transfer_jobs WHERE account_id = ? AND state IN ('COMPLETED', 'CANCELLED');

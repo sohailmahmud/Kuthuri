@@ -7,6 +7,8 @@ struct DetailsView: View {
     @State private var isRenaming = false
     @State private var isTagging = false
     @State private var isChoosing = false
+    /// Whether the copy or the file itself is to go elsewhere.
+    @State private var moving: Bool?
 
     private var explorer: AppleExplorer { kuthuri.explorer }
 
@@ -15,35 +17,45 @@ struct DetailsView: View {
             List { if let now = details.value { sections(now, now.entry) } }
                 .messages(messages)
         }
+        .sheet(isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
+            let isCopy = moving ?? false
+            MoveView(isCopy: isCopy, count: 1, forSelection: false) { target in
+                if let file = details.value?.entry { explorer.putFile(file: file, target: target, isCopy: isCopy) }
+            }
+        }
     }
 
     @ViewBuilder private func sections(_ now: FileDetails, _ file: FileEntry) -> some View {
         let version = file.version
         let category = FileCategory.companion.of(mimeType: version.mimeType)
         Section {
-            Text(file.name).font(.headline).textSelection(.enabled)
-            if file.hasConflict {
-                Problem("This file was changed on one device without knowing of a change or deletion on another. Nothing was lost. Choose the version to use; the others stay in the history.")
+            VStack(spacing: 14) {
+                if category == .image || category == .video {
+                    FilePreview(version: version, fits: true).frame(maxWidth: .infinity).frame(height: 210)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                if file.hasConflict {
+                    Problem("This file was changed on one device without knowing of a change or deletion on another. Nothing was lost. Choose the version to use; the others stay in the history.")
+                }
+                if !file.isAvailable { Problem("No longer in Telegram") }
+                actions(file)
             }
-            if category == .image || category == .video {
-                FilePreview(version: version, fits: true).frame(maxWidth: .infinity).frame(height: 220)
-            }
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowBackground(Color.clear)
         }
         Section {
-            if file.isAvailable {
-                Button("Download", systemImage: "arrow.down.circle") { explorer.download(version: version) }
-                Button("Share", systemImage: "square.and.arrow.up") { explorer.shareFile(file: file) }
-            } else {
-                Problem("No longer in Telegram")
+            Button { isRenaming = true } label: {
+                LabeledContent("Name") { Text(file.name).multilineTextAlignment(.trailing) }.foregroundStyle(Color.primary)
             }
-            Button(file.isFavorite ? "Remove favorite" : "Favorite", systemImage: file.isFavorite ? "star.slash" : "star") {
-                explorer.setFavorite(file: file, favorite: !file.isFavorite)
-            }
-            Button("Rename", systemImage: "pencil") { isRenaming = true }
-                .askForName("Rename", isShown: $isRenaming, initial: file.name) { explorer.rename(file: file, name: $0) }
-            Button("Move", systemImage: "folder") { explorer.pickUpFile(file: file, isCopy: false) }
-            Button("Copy", systemImage: "doc.on.doc") { explorer.pickUpFile(file: file, isCopy: true) }
-            Button("Move to trash", systemImage: "trash", role: .destructive) { explorer.trashFile(file: file) }
+            .accessibilityHint("Renames the file")
+            .askForName("Rename", isShown: $isRenaming, initial: file.name) { explorer.rename(file: file, name: $0) }
+            LabeledContent("Location", value: (["Files"] + now.path.map { $0.name }).joined(separator: " › "))
+            if let taken = version.media?.takenAt { LabeledContent("Taken", value: taken.asTime) }
+            LabeledContent("Size", value: size(version))
+            if let seconds = version.seconds?.doubleValue { LabeledContent("Duration", value: seconds.asLength) }
+            LabeledContent("Type", value: version.mimeType)
+            LabeledContent("Added", value: version.createdAt.asTime)
+            if let modified = version.modifiedAt { LabeledContent("Modified", value: modified.asTime) }
         }
         Section("Tags") {
             ForEach(now.tags) { tag in
@@ -59,26 +71,44 @@ struct DetailsView: View {
                 .askForName("Add tag", isShown: $isTagging) { explorer.addTag(file: file, name: $0) }
         }
         Section {
-            LabeledContent("Location", value: (["Files"] + now.path.map { $0.name }).joined(separator: " / "))
-            LabeledContent("Size", value: version.sizeBytes.asSize)
-            LabeledContent("Type", value: version.mimeType)
-            LabeledContent("Added", value: version.createdAt.asTime)
-            if let modified = version.modifiedAt { LabeledContent("Modified", value: modified.asTime) }
-            if let taken = version.media?.takenAt { LabeledContent("Taken", value: taken.asTime) }
-            if let width = version.media?.width, let height = version.media?.height {
-                LabeledContent("Dimensions", value: "\(width) × \(height)")
-            }
-            if let seconds = version.seconds?.doubleValue {
-                LabeledContent("Duration", value: Duration.seconds(seconds).formatted(.time(pattern: seconds < 3_600 ? .minuteSecond : .hourMinuteSecond)))
-            }
-        }
-        Section("Versions") {
             ForEach(now.versions) { stored in row(stored, file) }
             Button("Add new version") { isChoosing = true }
                 .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.item]) { result in
                     if case let .success(chosen) = result { explorer.addNewVersion(file: file, version: chosen) }
                 }
+        } header: { Text("Versions") } footer: { Text("Older versions are kept. Going back to one does not delete the others.") }
+        Section { Button("Move to trash", role: .destructive) { explorer.trashFile(file: file) } }
+    }
+
+    private func size(_ version: FileVersion) -> String {
+        guard let width = version.media?.width, let height = version.media?.height else { return version.sizeBytes.asSize }
+        return "\(version.sizeBytes.asSize), \(width) × \(height)"
+    }
+
+    private func actions(_ file: FileEntry) -> some View {
+        // In two rows if the text is too large for one.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { shareAndDownload(file); favoriteAndMove(file) }
+            VStack(spacing: 8) {
+                HStack(spacing: 8) { shareAndDownload(file) }
+                HStack(spacing: 8) { favoriteAndMove(file) }
+            }
         }
+        .buttonStyle(Square())
+    }
+
+    @ViewBuilder private func shareAndDownload(_ file: FileEntry) -> some View {
+        Button("Share", systemImage: "square.and.arrow.up") { explorer.shareFile(file: file) }.disabled(!file.isAvailable)
+        Button("Download", systemImage: "arrow.down.circle") { explorer.download(version: file.version) }.disabled(!file.isAvailable)
+    }
+
+    @ViewBuilder private func favoriteAndMove(_ file: FileEntry) -> some View {
+        Button("Favorite", systemImage: file.isFavorite ? "star.fill" : "star") { explorer.setFavorite(file: file, favorite: !file.isFavorite) }
+            .accessibilityAddTraits(file.isFavorite ? .isSelected : [])
+        Menu {
+            Button("Move", systemImage: "folder") { moving = false }
+            Button("Copy", systemImage: "doc.on.doc") { moving = true }
+        } label: { Label("Move", systemImage: "folder") }
     }
 
     private func row(_ stored: StoredVersion, _ file: FileEntry) -> some View {
@@ -100,6 +130,30 @@ struct DetailsView: View {
                     Problem("No longer in Telegram")
                 }
             }
+        }
+    }
+}
+
+/// A symbol above its name.
+private struct Square: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(Stacked())
+            .foregroundStyle(.tint)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+    }
+
+    private struct Stacked: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            VStack(spacing: 4) {
+                configuration.icon.font(.title3)
+                configuration.title.font(.caption.weight(.medium)).fixedSize()
+            }
+            .padding(.horizontal, 4)
         }
     }
 }

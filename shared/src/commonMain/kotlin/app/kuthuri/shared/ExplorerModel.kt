@@ -17,6 +17,7 @@ import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.Folder
 import app.kuthuri.domain.FolderId
 import app.kuthuri.domain.JobId
+import app.kuthuri.domain.LibraryCounts
 import app.kuthuri.domain.LibraryException
 import app.kuthuri.domain.Selection
 import app.kuthuri.domain.SyncJournal
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -57,7 +59,8 @@ import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 
-enum class LibraryTab { FILES, PHOTOS, FAVORITES, TRASH, TRANSFERS }
+/** RECENT is only on iOS so far. */
+enum class LibraryTab { FILES, PHOTOS, RECENT, FAVORITES, TRASH, TRANSFERS }
 
 /** Items picked up in one folder, waiting to be put down in another. */
 data class Carried(val items: Selection, val isCopy: Boolean)
@@ -77,13 +80,13 @@ data class ExplorerState(
     val detailsOf: FileId? = null,
     val limit: Int = PAGE,
 ) {
-    /** While searching or filtering, results come from every folder and folders themselves are hidden. */
+    /** While searching or filtering, results come from every folder. */
     val isFiltered get() = !search.isNullOrBlank() || category != null || tagId != null || conflictsOnly
 
     fun toQuery() = FileQuery(
         scope = when {
             tab == LibraryTab.TRASH -> FileScope.Trash
-            tab == LibraryTab.FAVORITES || tab == LibraryTab.PHOTOS || isFiltered -> FileScope.Everywhere
+            tab == LibraryTab.FAVORITES || tab == LibraryTab.PHOTOS || tab == LibraryTab.RECENT || isFiltered -> FileScope.Everywhere
             else -> FileScope.In(folderId)
         },
         text = search.orEmpty(),
@@ -92,8 +95,8 @@ data class ExplorerState(
         favoritesOnly = tab == LibraryTab.FAVORITES,
         tagId = tagId,
         conflictsOnly = conflictsOnly,
-        sort = if (tab == LibraryTab.PHOTOS) FileSort.SHOWN else sort,
-        descending = tab == LibraryTab.PHOTOS || sort != FileSort.NAME,
+        sort = if (tab == LibraryTab.PHOTOS) FileSort.SHOWN else if (tab == LibraryTab.RECENT) FileSort.ADDED else sort,
+        descending = tab == LibraryTab.PHOTOS || tab == LibraryTab.RECENT || sort != FileSort.NAME,
         limit = limit,
     )
 
@@ -112,7 +115,19 @@ interface ViewSettings {
     var grid: Boolean
 }
 
-data class Listing(val folders: List<Folder>, val files: List<FileEntry>)
+/** What was found for a [query]. */
+data class Listing(val query: FileQuery, val folders: List<Folder>, val files: List<FileEntry>)
+
+/** A folder in a list of all of them, [depth] levels below the top. */
+data class FolderRow(val folder: Folder, val depth: Int)
+
+/** Each folder followed by those inside it, without the folders in [except] and what is inside them. */
+fun List<Folder>.asTree(except: Set<FolderId> = emptySet()): List<FolderRow> {
+    val inside = groupBy { it.parentId }
+    fun rows(parent: FolderId?, depth: Int): List<FolderRow> = inside[parent].orEmpty().filter { it.id !in except }
+        .flatMap { listOf(FolderRow(it, depth)) + rows(it.id, depth + 1) }
+    return rows(null, 0)
+}
 
 /** What the main screens show and do. [requestTransfers] is called after adding to the transfer queue. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -141,21 +156,31 @@ open class ExplorerModel(
         ),
     )
 
-    private data class Place(val tab: LibraryTab, val folderId: FolderId?, val filtered: Boolean)
-
     val listing: StateFlow<Listing?> = forAccount { account ->
-        combine(
-            state.map { Place(it.tab, it.folderId, it.isFiltered) }.distinctUntilChanged().flatMapLatest { place ->
-                when {
-                    place.tab == LibraryTab.TRASH && !place.filtered -> library.observeTrashedFolders(account.id)
-                    place.tab == LibraryTab.FILES && !place.filtered -> library.observeFolders(account.id, place.folderId)
-                    else -> flowOf(emptyList())
-                }
-            },
-            state.map { it.toQuery() }.distinctUntilChanged().flatMapLatest { library.observeFiles(account.id, it) },
-            ::Listing,
-        )
+        state.map { it.toQuery() }.distinctUntilChanged().flatMapLatest { query ->
+            combine(observeFolders(account, query), library.observeFiles(account.id, query)) { folders, files -> Listing(query, folders, files) }
+        }
     }
+
+    private fun observeFolders(account: Account, query: FileQuery): Flow<List<Folder>> {
+        val words = query.text.lowercase().split(' ').filter { it.isNotEmpty() }
+        val isPlain = query.category == null && query.tagId == null && !query.conflictsOnly && !query.favoritesOnly && !query.mediaOnly
+        val scope = query.scope
+        return when {
+            !isPlain -> flowOf(emptyList())
+            words.isNotEmpty() -> if (scope != FileScope.Everywhere) flowOf(emptyList()) else {
+                library.observeAllFolders(account.id).map { all ->
+                    all.filter { folder -> words.all { it in folder.name.lowercase() } }
+                }
+            }
+            scope is FileScope.In -> library.observeFolders(account.id, scope.folderId)
+            scope == FileScope.Trash -> library.observeTrashedFolders(account.id)
+            else -> flowOf(emptyList())
+        }
+    }
+
+    val allFolders: StateFlow<List<Folder>?> = forAccount { library.observeAllFolders(it.id) }
+    val counts: StateFlow<LibraryCounts?> = forAccount { library.observeCounts(it.id) }
 
     val path: StateFlow<List<Folder>?> = forAccount { account ->
         state.map { it.folderId }.distinctUntilChanged().flatMapLatest { id ->
@@ -191,7 +216,10 @@ open class ExplorerModel(
     }
 
     fun open(folderId: FolderId?) = state.update {
-        it.copy(tab = LibraryTab.FILES, folderId = folderId, selection = Selection(), limit = ExplorerState.PAGE)
+        it.copy(
+            tab = LibraryTab.FILES, folderId = folderId, search = null, category = null, tagId = null, conflictsOnly = false,
+            selection = Selection(), limit = ExplorerState.PAGE,
+        )
     }
 
     fun setSearch(text: String?) = state.update { it.copy(search = text, limit = ExplorerState.PAGE) }
@@ -241,7 +269,9 @@ open class ExplorerModel(
 
     // Changes to the library.
 
-    fun createFolder(name: String) = act { library.createFolder(it.id, state.value.folderId, name, Clock.System.now()) }
+    fun createFolder(name: String) = createFolder(name, state.value.folderId)
+
+    fun createFolder(name: String, parent: FolderId?) = act { library.createFolder(it.id, parent, name, Clock.System.now()) }
 
     fun renameFile(id: FileId, name: String) = act { library.renameFile(it.id, id, name) }
 
@@ -273,7 +303,18 @@ open class ExplorerModel(
 
     fun putDown() = act { account ->
         val (items, isCopy) = state.value.carried ?: return@act
-        val target = state.value.folderId
+        put(account, items, state.value.folderId, isCopy)
+        dropCarried()
+    }
+
+    /** Moves or copies at once, without picking up. */
+    fun put(items: Selection, target: FolderId?, isCopy: Boolean) = act {
+        put(it, items, target, isCopy)
+        clearSelection()
+        showDetails(null)
+    }
+
+    private suspend fun put(account: Account, items: Selection, target: FolderId?, isCopy: Boolean) {
         if (isCopy) {
             for (id in items.files) {
                 val file = library.observeDetails(account.id, id).firstOrNull()?.entry ?: continue
@@ -284,7 +325,6 @@ open class ExplorerModel(
         } else {
             library.move(account.id, items, target)
         }
-        dropCarried()
     }
 
     fun trash(items: Selection) = act {
@@ -389,6 +429,28 @@ open class ExplorerModel(
 
     fun shared() {
         sharing.value = null
+    }
+
+    /** Downloads made for looking at files, which go when the user stops looking. */
+    private val looked = mutableMapOf<JobId, TransferJob>()
+
+    /** The whole file, to be shown until [stopLooking]. Null if it cannot be had. */
+    suspend fun original(version: FileVersion): Path? {
+        val account = account ?: return null
+        val kept = transfers.observeJobs(account.id).first().map { it.id }.toSet()
+        return try {
+            val job = engine.fetch(account.id, version) { requestTransfers() }
+            if (job.id !in kept) looked[job.id] = job
+            job.localPath.toPath()
+        } catch (_: StorageException) {
+            null
+        }
+    }
+
+    fun stopLooking() = act {
+        val done = looked.values.toList()
+        looked.clear()
+        done.forEach { engine.forgetRestored(it) }
     }
 
     suspend fun preview(version: FileVersion): Path? = account?.let { previews.load(it.id, version) }

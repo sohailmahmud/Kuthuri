@@ -16,6 +16,9 @@ import app.kuthuri.transfers.StorageCoordinator
 import app.kuthuri.transfers.SyncEngine
 import app.kuthuri.transfers.TransferEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
@@ -38,7 +41,14 @@ class AppleExplorer internal constructor(
 ) {
     fun openFolder(folder: Folder?) = open(folder?.id)
 
-    fun openParent() = open(path.value.orEmpty().lastOrNull()?.parentId)
+    /** False while [listing] is still about the place shown before. */
+    fun isCurrent(listing: Listing) = listing.query == state.value.toQuery()
+
+    fun filesIn(folder: Folder) = counts.value?.inFolder?.get(folder.id) ?: 0
+
+    /** Where a selection can go: not into itself. */
+    fun targets(folders: List<Folder>, forSelection: Boolean) =
+        folders.asTree(except = if (forSelection) state.value.selection.folders else emptySet())
 
     fun chooseTag(tag: Tag?) = setTag(tag?.id)
 
@@ -83,7 +93,7 @@ class AppleExplorer internal constructor(
 
     fun shareSelected() = share(state.value.selection.files)
 
-    fun pickUpSelected(isCopy: Boolean) = pickUp(state.value.selection, isCopy)
+    fun putSelected(target: Folder?, isCopy: Boolean) = put(state.value.selection, target?.id, isCopy)
 
     fun trashSelected() = trash(state.value.selection)
 
@@ -107,9 +117,21 @@ class AppleExplorer internal constructor(
 
     fun shareFile(file: FileEntry) = share(only(file))
 
-    fun pickUpFile(file: FileEntry, isCopy: Boolean) = pickUp(Selection(only(file)), isCopy)
+    fun putFile(file: FileEntry, target: Folder?, isCopy: Boolean) = put(Selection(only(file)), target?.id, isCopy)
 
     fun trashFile(file: FileEntry) = trash(Selection(only(file)))
+
+    fun restoreFile(file: FileEntry) = restoreFromTrash(Selection(only(file)))
+
+    // One folder.
+
+    private fun only(folder: Folder) = Selection(folders = setOf(folder.id))
+
+    fun renameFolder(folder: Folder, name: String) = renameFolder(folder.id, name)
+
+    fun trashFolder(folder: Folder) = trash(only(folder))
+
+    fun restoreFolder(folder: Folder) = restoreFromTrash(only(folder))
 
     fun addFiles(files: List<NSURL>, areCopies: Boolean) = add(picked(files, areCopies))
 
@@ -129,6 +151,11 @@ class AppleExplorer internal constructor(
     /** Null if there is none. */
     @Throws(CancellationException::class)
     suspend fun previewFile(version: FileVersion): String? = preview(version)?.toString()
+
+    /** The whole file under its name, until [stopLooking]. Null if it cannot be had. */
+    @Throws(CancellationException::class)
+    suspend fun originalFile(version: FileVersion): NSURL? =
+        original(version)?.let { withContext(Dispatchers.IO) { named.url(SharedFile(it, version.name)) } }
 
     private class SavedViewSettings : ViewSettings {
         private val defaults = NSUserDefaults.standardUserDefaults

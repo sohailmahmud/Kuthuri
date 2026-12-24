@@ -109,4 +109,7 @@ interface TransferStore {
     suspend fun unfinishedLocalPaths(): Set<String>
 
     suspend fun clearFinished(accountId: AccountId)
+
+    /** Forgets one job, if it has finished. */
+    suspend fun clearFinished(id: JobId)
 }

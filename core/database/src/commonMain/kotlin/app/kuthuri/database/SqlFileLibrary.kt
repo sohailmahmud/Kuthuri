@@ -3,6 +3,7 @@ package app.kuthuri.database
 import app.cash.sqldelight.Query
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOne
 import app.cash.sqldelight.db.SqlDriver
 import app.kuthuri.domain.AccountId
 import app.kuthuri.domain.FileDetails
@@ -13,6 +14,7 @@ import app.kuthuri.domain.FileQuery
 import app.kuthuri.domain.FileScope
 import app.kuthuri.domain.Folder
 import app.kuthuri.domain.FolderId
+import app.kuthuri.domain.LibraryCounts
 import app.kuthuri.domain.LibraryException
 import app.kuthuri.domain.LibraryException.Reason
 import app.kuthuri.domain.Selection
@@ -25,6 +27,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -46,6 +49,16 @@ class SqlFileLibrary(
 
     override fun observeFolders(accountId: AccountId, parentId: FolderId?): Flow<List<Folder>> =
         library.selectFolders(accountId.value, parentId?.value).observeFolders()
+
+    override fun observeAllFolders(accountId: AccountId): Flow<List<Folder>> =
+        library.selectLiveFolders(accountId.value).observeFolders()
+
+    override fun observeCounts(accountId: AccountId): Flow<LibraryCounts> = combine(
+        library.countFilesInFolders(accountId.value).asFlow().mapToList(dispatcher),
+        library.countFavoritesAndTrash(accountId.value).asFlow().mapToOne(dispatcher),
+    ) { folders, others ->
+        LibraryCounts(folders.associate { FolderId(it.folder_id) to it.files.toInt() }, others.favorites.toInt(), others.trash.toInt())
+    }
 
     override fun observeTrashedFolders(accountId: AccountId): Flow<List<Folder>> =
         library.selectTrashedFolders(accountId.value).observeFolders()

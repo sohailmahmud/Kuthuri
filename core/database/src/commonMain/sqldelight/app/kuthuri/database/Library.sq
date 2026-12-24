@@ -35,6 +35,19 @@ selectFolders:
 SELECT * FROM folders WHERE account_id = :accountId AND parent_id IS :parentId AND trash_root IS NULL
 ORDER BY name COLLATE NOCASE, id;
 
+selectLiveFolders:
+SELECT * FROM folders WHERE account_id = ? AND trash_root IS NULL ORDER BY name COLLATE NOCASE, id;
+
+countFilesInFolders:
+SELECT folder_id, count(*) AS files FROM files
+WHERE account_id = ? AND folder_id IS NOT NULL AND trash_root IS NULL AND category != 'SEALED' GROUP BY folder_id;
+
+countFavoritesAndTrash:
+SELECT
+    (SELECT count(*) FROM files WHERE account_id = :accountId AND favorite = 1 AND trash_root IS NULL AND category != 'SEALED') AS favorites,
+    (SELECT count(*) FROM files WHERE account_id = :accountId AND trash_root = id AND purging = 0 AND category != 'SEALED')
+        + (SELECT count(*) FROM folders WHERE account_id = :accountId AND trash_root = id) AS trash;
+
 selectTrashedFolders:
 SELECT * FROM folders WHERE account_id = ? AND trash_root = id ORDER BY name COLLATE NOCASE, id;
 

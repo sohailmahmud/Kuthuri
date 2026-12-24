@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # The look of iOS 26 comes with its tools.
+      - run: echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | grep -vi -e beta -e candidate | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
@@ -55,6 +57,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+      # The look of iOS 26 comes with its tools.
+      - run: echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | grep -vi -e beta -e candidate | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
@@ -76,14 +80,26 @@ jobs:
       - name: App
         run: |
           cd iosApp && xcodegen
-          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          export TEST_RUNNER_SCREENSHOTS="$GITHUB_WORKSPACE/build/screenshots"
-          xcodebuild test -project Kuthuri.xcodeproj -scheme Kuthuri -destination "id=$device" \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000
+          # The first of its kind on the newest or oldest system there is.
+          device() {
+            xcrun simctl list devices available -j | jq -r --arg kind "$1" \
+              "[.devices | to_entries | map(select(.key | contains(\"iOS\"))) | sort_by(.key | split(\"-\")[-2:] | map(tonumber))[] | [.value[] | select(.name | startswith(\$kind))] | select(length > 0)][$2][0].udid"
+          }
+          settings=(-project Kuthuri.xcodeproj -scheme Kuthuri CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000)
+          pictures="$GITHUB_WORKSPACE/build/screenshots"
+          iphone=$(device iPhone -1)
+          TEST_RUNNER_SCREENSHOTS="$pictures" xcodebuild test "${settings[@]}" -destination "id=$iphone"
           # Again with a pretend Telegram, to see the screens with something in them.
-          xcodebuild test -project Kuthuri.xcodeproj -scheme Kuthuri -destination "id=$device" -only-testing:KuthuriTests/SampleTests \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- TELEGRAM_API_ID=1 TELEGRAM_API_HASH=00000000000000000000000000000000 \
+          xcodebuild build-for-testing "${settings[@]}" -destination "id=$iphone" \
             KUTHURI_SAMPLE=true SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG SAMPLE"
+          failed=0
+          for one in "iphone $iphone" "ipad $(device iPad -1)" "oldest $(device iPhone 0)"; do
+            read -r name id <<< "$one"
+            TEST_RUNNER_SCREENSHOTS="$pictures/$name" xcodebuild test-without-building "${settings[@]}" -destination "id=$id" \
+              -only-testing:KuthuriTests/SampleTests || failed=1
+          done
+          exit $failed
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: build/screenshots, if-no-files-found: ignore }

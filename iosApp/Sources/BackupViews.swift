@@ -7,78 +7,120 @@ import SwiftUI
 struct BackupsView: View {
     @StateObject private var profiles = Observed<[BackupView]>(backups.profiles)
     @StateObject private var draft = Observed<BackupProfile>(backups.draft)
-    @StateObject private var history = Observed<BackupHistory>(backups.history)
     @State private var access = kuthuri.photos.access()
     @Environment(\.scenePhase) private var phase
 
     private var shown: [BackupView] { (profiles.value ?? []).filter { !$0.status.profile.isImport } }
 
     var body: some View {
-        Page(title: "Backup") {
-            List {
-                Text("New and changed files are copied to your Telegram account on a schedule. Deleting a file on this device never deletes its copy. Files are stored as they are, and photos keep the place they were taken. They are not encrypted.")
-                if shown.contains(where: { $0.status.profile.sources.contains { $0.kind == .photos } }) { accessNotice }
-                ForEach(shown) { card($0) }
-                Section {
-                    Button("Add backup", systemImage: "plus") { backups.create(name: "Photos") }
-                } footer: {
-                    Text("iOS decides when an app may work in the background, mostly at night while charging, and never after you close the app from the app switcher. Keep the app open for the first backup of a large library. This does not back up apps, messages or settings.")
-                }
+        List {
+            Section { summary }
+            if shown.contains(where: { $0.status.profile.sources.contains { $0.kind == .photos } }) && access != .all { accessNotice }
+            Section {
+                ForEach(shown) { line($0) }
+                Button("Add a backup", systemImage: "plus") { backups.create(name: "Photos") }
+            } header: { if !shown.isEmpty { Text("Backups") } } footer: {
+                Text("Deleting a file on this device never deletes its copy. Copies are not encrypted, and photos keep the place they were taken.\n\niOS decides when an app may work in the background, mostly at night while charging, and never after you close the app from the app switcher. Keep the app open for the first backup of a large library. This does not back up apps, messages or settings.")
             }
         }
+        .navigationTitle("Backup")
+        .navigationBarTitleDisplayMode(.inline)
         // Changed in Settings, perhaps.
         .onChange(of: phase) { _ in access = kuthuri.photos.access() }
         .sheet(isPresented: editing(draft, isImport: false)) { if let profile = draft.value { BackupEditor(first: profile) } }
-        .sheet(isPresented: showingHistory(history)) { HistoryView() }
     }
 
-    @ViewBuilder private var accessNotice: some View {
-        if access != .all {
-            VStack(alignment: .leading, spacing: 8) {
-                Problem(access == .selected
-                    ? "You gave access to some photos only, so only those are backed up."
-                    : "Kuthuri needs access to your photos and videos to back them up.")
-                Button("Change access") { openSettings() }.buttonStyle(.borderless)
+    private var active: [BackupView] { shown.filter { $0.status.profile.isEnabled } }
+
+    /// The state first: is everything safe?
+    private var summary: some View {
+        let running = active.first { $0.activity == .running }
+        let failed = active.reduce(0) { $0 + $1.status.failed }
+        let stored = shown.reduce(0) { $0 + $1.status.stored }
+        return VStack(spacing: 8) {
+            Image(systemName: running != nil ? "arrow.clockwise.icloud" : active.isEmpty ? "icloud.slash" : failed > 0 ? "exclamationmark.icloud" : "checkmark.icloud")
+                .font(.system(size: 46)).foregroundStyle(active.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint)).accessibilityHidden(true)
+            Text(running?.inWords ?? (active.isEmpty ? "Backup is off" : failed > 0 ? "\(count(failed, "file")) could not be backed up" : active[0].inWords))
+                .font(.title3.bold())
+            if let done = running?.progress { Bar(done: done).padding(.vertical, 4) }
+            Text(shown.isEmpty
+                ? "New and changed photos and files are copied to your Telegram account on a schedule."
+                : "\(count(stored, "file")) backed up")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if !active.isEmpty {
+                Button("Back up now") { active.forEach { backups.runNow(profile: $0.status.profile) } }
+                    .buttonStyle(BigButton()).disabled(running != nil).padding(.top, 8)
             }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+    }
+
+    private var accessNotice: some View {
+        Section {
+            Problem(access == .selected
+                ? "You gave access to some photos only, so only those are backed up."
+                : "Kuthuri needs access to your photos and videos to back them up.")
+            Button("Change access") { openSettings() }
         }
     }
 
-    private func card(_ view: BackupView) -> some View {
+    private func line(_ view: BackupView) -> some View {
         let profile = view.status.profile
-        return Section {
-            Toggle(isOn: Binding(get: { profile.isEnabled }, set: { backups.setEnabled(profile: profile, enabled: $0) })) {
-                Text(profile.name).font(.headline)
+        let isPhotos = profile.sources.contains { $0.kind == .photos }
+        return NavigationLink { BackupPage(key: profile.key) } label: {
+            LabeledContent { Text(profile.isEnabled ? "On" : "Off") } label: {
+                SettingLabel(
+                    profile.name, isPhotos ? "photo" : "folder", isPhotos ? .orange : .blue,
+                    note: "\(profile.sources.map { $0.name }.joined(separator: ", ")) · \(often(profile.hours).lowercased())"
+                )
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Note(profile.sources.map { $0.name }.joined(separator: ", "))
-                Text(describe(view))
-                Text("\(count(view.status.stored, "file")) backed up")
-                if view.status.failed > 0 { Problem("\(count(view.status.failed, "file")) could not be backed up") }
-            }
-            if profile.isEnabled {
-                Button("Back up now") { backups.runNow(profile: profile) }.disabled(view.activity == .running)
-            }
-            Button("Edit") { backups.edit(profile: profile) }
-            Button("History") { backups.showRuns(profile: profile) }
         }
-    }
-
-    private func describe(_ view: BackupView) -> String {
-        let profile = view.status.profile
-        guard profile.isEnabled else { return "Off" }
-        let run = view.status.lastRun
-        if view.activity == .running {
-            if let run, run.finishedAt == nil, run.total > 0 { return "Backing up: \(run.done + run.failed) of \(run.total)" }
-            return "Looking for new files"
-        }
-        if view.activity == .waiting { return waiting(profile) }
-        guard let run else { return "Has not run yet" }
-        return run.outcome == .completed ? "Last backup: \((run.finishedAt ?? run.startedAt).asAge)" : "Interrupted. It continues by itself."
     }
 }
 
-@MainActor private func waiting(_ profile: BackupProfile) -> String {
-    profile.unmeteredOnly ? "Waiting for Wi-Fi" : "Waiting for a connection"
+/// One backup: whether it runs, how it went, and its settings.
+private struct BackupPage: View {
+    let key: String
+    @StateObject private var profiles = Observed<[BackupView]>(backups.profiles)
+    @StateObject private var history = Observed<BackupHistory>(backups.history)
+    @Environment(\.dismiss) private var dismiss
+
+    private var view: BackupView? { profiles.value?.first { $0.status.profile.key == key } }
+
+    var body: some View {
+        List {
+            if let view {
+                let profile = view.status.profile
+                Section {
+                    Toggle("Back up", isOn: Binding(get: { profile.isEnabled }, set: { backups.setEnabled(profile: profile, enabled: $0) }))
+                    LabeledContent("Status", value: view.inWords)
+                    if let done = view.progress { Bar(done: done) }
+                    LabeledContent("Backed up", value: count(view.status.stored, "file"))
+                    if view.status.failed > 0 { Problem("\(count(view.status.failed, "file")) could not be backed up") }
+                }
+                Section {
+                    if profile.isEnabled { Button("Back up now") { backups.runNow(profile: profile) }.disabled(view.activity == .running) }
+                    Button("Edit") { backups.edit(profile: profile) }
+                    Button("History") { backups.showRuns(profile: profile) }
+                }
+            }
+        }
+        .navigationTitle(view?.status.profile.name ?? "Backup")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: showingHistory(history)) { HistoryView() }
+        // Deleted in the editor.
+        .onChange(of: view == nil) { isGone in if isGone && profiles.value != nil { dismiss() } }
+    }
+}
+
+private func often(_ hours: Int32) -> String {
+    switch hours {
+    case 1: return "Every hour"
+    case 24: return "Every day"
+    default: return "Every \(hours) hours"
+    }
 }
 
 @MainActor private func editing(_ draft: Observed<BackupProfile>, isImport: Bool) -> Binding<Bool> {
@@ -191,9 +233,7 @@ private struct BackupEditor: View {
         .autocorrectionDisabled()
         Section("When") {
             Picker("How often", selection: Binding(get: { now.hours }, set: { backups.setHours(hours: $0) })) {
-                Text("Every hour").tag(Int32(1))
-                Text("Every 6 hours").tag(Int32(6))
-                Text("Every day").tag(Int32(24))
+                ForEach([1, 6, 24] as [Int32], id: \.self) { Text(often($0)).tag($0) }
             }
             Toggle("Only on Wi-Fi without a data limit", isOn: Binding(
                 get: { now.unmeteredOnly }, set: { backups.setUnmeteredOnly(only: $0) }
@@ -292,39 +332,24 @@ private struct HistoryView: View {
 
 struct ImportsView: View {
     @StateObject private var profiles = Observed<[BackupView]>(backups.profiles)
-    @StateObject private var draft = Observed<BackupProfile>(backups.draft)
     @StateObject private var history = Observed<BackupHistory>(backups.history)
-    @State private var isChoosingZips = false
-    @State private var isChoosingFolder = false
-    @State private var problem: String?
-
     var body: some View {
-        Page(title: "Import") {
-            List {
-                Section {
-                    Text("Copies everything in a ZIP file or folder into Imports, once. Folders, names and dates are kept.")
-                    Button("Choose ZIP files", systemImage: "doc.zipper") { isChoosingZips = true }
-                        .fileImporter(isPresented: $isChoosingZips, allowedContentTypes: [.zip], allowsMultipleSelection: true) { result in
-                            if case let .success(files) = result, !files.isEmpty {
-                                problem = backups.importZips(files: files) ? nil : noAccess
-                            }
-                        }
-                    Button("Choose folder", systemImage: "folder") { isChoosingFolder = true }
-                        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
-                            if case let .success(folder) = result { problem = backups.importFolder(folder: folder) ? nil : noAccess }
-                        }
-                    if let problem { Problem(problem) }
-                }
-                ForEach((profiles.value ?? []).filter { $0.status.profile.isImport }) { card($0) }
-                Section("From Google Photos") {
-                    Text("Ask for your photos at takeout.google.com, download the ZIP files to this device, and choose all of them together. Albums become folders, and photos get the date they were taken. Descriptions, people and places that Google keeps in separate files are not imported.")
-                }
-                Section("From a Telegram chat") {
-                    Text("Export the chat with Telegram Desktop in JSON format, with files included, and choose its folder or a ZIP of it. Each chat becomes a folder.")
-                }
-            }
+        List {
+            Section {
+                NavigationLink {
+                    Guide(title: "Google Photos", text: "Ask for your photos at takeout.google.com, download the ZIP files to this device, and choose all of them together. Albums become folders, and photos get the date they were taken. Descriptions, people and places that Google keeps in separate files are not imported.", offersFolder: false)
+                } label: { SettingLabel("From Google Photos", "photo.on.rectangle", .orange, note: "All ZIP files from Google Takeout") }
+                NavigationLink {
+                    Guide(title: "Telegram chat", text: "Export the chat with Telegram Desktop in JSON format, with files included, and choose its folder or a ZIP of it. Each chat becomes a folder.", offersFolder: true)
+                } label: { SettingLabel("From a Telegram chat", "bubble.left", .blue, note: "An export made with Telegram Desktop") }
+                NavigationLink {
+                    Guide(title: "ZIP files or a folder", text: "Copies everything in a ZIP file or folder into Imports, once. Folders, names and dates are kept.", offersFolder: true)
+                } label: { SettingLabel("ZIP files or a folder", "doc.zipper", .gray, note: "Keeps folders, names and dates") }
+            } footer: { Text("Imported files appear in Files, in the folder Imports.") }
+            ForEach((profiles.value ?? []).filter { $0.status.profile.isImport }) { card($0) }
         }
-        .sheet(isPresented: editing(draft, isImport: true)) { if let profile = draft.value { NewImport(first: profile) } }
+        .navigationTitle("Import")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: showingHistory(history)) { HistoryView() }
     }
 
@@ -333,7 +358,8 @@ struct ImportsView: View {
         return Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text(profile.name).font(.headline)
-                Text(describe(view))
+                Text(view.inWords)
+                if let done = view.progress { Bar(done: done) }
                 Text("\(count(view.status.stored, "file")) imported")
                 if view.status.failed > 0 { Problem("\(count(view.status.failed, "file")) could not be imported") }
             }
@@ -346,22 +372,45 @@ struct ImportsView: View {
             Button("History") { backups.showRuns(profile: profile) }
         }
     }
+}
 
-    private func describe(_ view: BackupView) -> String {
-        let profile = view.status.profile
-        guard profile.isEnabled else { return "Stopped" }
-        let run = view.status.lastRun
-        if view.activity == .running {
-            if let run, run.finishedAt == nil, run.total > 0 { return "Importing: \(run.done + run.failed) of \(run.total)" }
-            return "Reading files"
+/// Says where the files come from, and lets the user choose them.
+private struct Guide: View {
+    let title: String
+    let text: String
+    let offersFolder: Bool
+    @StateObject private var draft = Observed<BackupProfile>(backups.draft)
+    @State private var isChoosingZips = false
+    @State private var isChoosingFolder = false
+    @State private var problem: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section { Text(text) }
+            Section {
+                Button("Choose ZIP files", systemImage: "doc.zipper") { isChoosingZips = true }
+                    .fileImporter(isPresented: $isChoosingZips, allowedContentTypes: [.zip], allowsMultipleSelection: true) { result in
+                        if case let .success(files) = result, !files.isEmpty { problem = backups.importZips(files: files) ? nil : noAccess }
+                    }
+                if offersFolder {
+                    Button("Choose folder", systemImage: "folder") { isChoosingFolder = true }
+                        .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
+                            if case let .success(folder) = result { problem = backups.importFolder(folder: folder) ? nil : noAccess }
+                        }
+                }
+                if let problem { Problem(problem) }
+            }
         }
-        if view.activity == .waiting { return waiting(profile) }
-        return run?.message ?? (run?.outcome == .completed ? "Finished" : "Stopped")
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: editing(draft, isImport: true)) { if let profile = draft.value { NewImport(first: profile) { dismiss() } } }
     }
 }
 
 private struct NewImport: View {
     let first: BackupProfile
+    let onStarted: () -> Void
     @State private var name = ""
     @State private var unmeteredOnly = true
 
@@ -379,7 +428,13 @@ private struct NewImport: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { backups.closeEditor() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Start import") { backups.save() }.disabled(name.isBlank) }
+                ToolbarItem(placement: .confirmationAction) { 
+                    Button("Start import") {
+                        backups.save()
+                        onStarted()
+                    }
+                    .disabled(name.isBlank)
+                }
             }
         }
         .interactiveDismissDisabled()

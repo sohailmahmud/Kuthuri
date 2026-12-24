@@ -61,7 +61,7 @@ private extension Notice {
     var inWords: String {
         switch self {
         case .copying: return "Copying. The copies appear when Telegram has them."
-        case .downloadStarted: return "Downloading. Find it under Transfers."
+        case .downloadStarted: return "Downloading. Find it under Activity."
         case .preparingShare: return "Downloading, then you can choose where to share"
         case .nothingToShare: return "These files are not available"
         case .versionChosen: return "This version becomes current once Telegram has it."
