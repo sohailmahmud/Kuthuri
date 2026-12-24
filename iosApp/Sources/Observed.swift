@@ -19,14 +19,14 @@ final class Observed<Value>: ObservableObject {
     deinit { subscription?.end() }
 }
 
-extension FileEntry: Identifiable { public var id: String { key } }
-extension Folder: Identifiable { public var id: String { key } }
-extension Tag: Identifiable { public var id: String { key } }
-extension TransferJob: Identifiable { public var id: String { key } }
-extension StoredVersion: Identifiable { public var id: String { key } }
-extension VaultItem: Identifiable { public var id: String { key } }
-extension BackupView: Identifiable { public var id: String { status.profile.key } }
-extension BackupSource: Identifiable { public var id: String { key } }
+extension FileEntry: @retroactive Identifiable { public var id: String { key } }
+extension Folder: @retroactive Identifiable { public var id: String { key } }
+extension Tag: @retroactive Identifiable { public var id: String { key } }
+extension TransferJob: @retroactive Identifiable { public var id: String { key } }
+extension StoredVersion: @retroactive Identifiable { public var id: String { key } }
+extension VaultItem: @retroactive Identifiable { public var id: String { key } }
+extension BackupView: @retroactive Identifiable { public var id: String { status.profile.key } }
+extension BackupSource: @retroactive Identifiable { public var id: String { key } }
 
 extension Int64 {
     var asSize: String { formatted(.byteCount(style: .file)) }

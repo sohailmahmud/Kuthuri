@@ -27,3 +27,8 @@ kotlin {
 
     compilerOptions { allWarningsAsErrors = true }
 }
+
+// A test on a machine elsewhere leaves nothing but its log.
+tasks.withType<AbstractTestTask>().configureEach {
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
