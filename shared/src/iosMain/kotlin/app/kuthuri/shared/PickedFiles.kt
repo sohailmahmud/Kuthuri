@@ -10,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.ForwardingSource
 import okio.IOException
@@ -28,12 +28,13 @@ import platform.Foundation.NSURL
 internal fun picked(files: List<NSURL>, areCopies: Boolean): Flow<UploadSource> = flow {
     for (file in files) {
         try {
-            emit(describe(file))
+            // Without flowOn, which would not wait here until the file has been read.
+            emit(withContext(Dispatchers.IO) { describe(file) })
         } finally {
             if (areCopies) NSFileManager.defaultManager.removeItemAtURL(file, null)
         }
     }
-}.flowOn(Dispatchers.IO)
+}
 
 private fun describe(file: NSURL): UploadSource {
     val hasAccess = file.startAccessingSecurityScopedResource()

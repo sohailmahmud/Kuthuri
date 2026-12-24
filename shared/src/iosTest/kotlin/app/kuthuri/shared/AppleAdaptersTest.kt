@@ -21,6 +21,7 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.buffer
@@ -52,6 +53,19 @@ class AppleAdaptersTest {
         assertFailsWith<SourceUnavailableException> { scanner.scan(source) }
         assertFailsWith<SourceUnavailableException> { scanner.scan(source.copy(locator = "AAAA")) }
         Unit
+    }
+
+    @Test
+    fun keepsACopyUntilItHasBeenRead() = runBlocking {
+        val copies = listOf("a.txt", "b.txt").map { directory / it }
+        copies.forEach { file -> files.write(file) { writeUtf8(file.name) } }
+        val read = mutableListOf<String>()
+        picked(copies.map { it.toUrl() }, areCopies = true).collect { source ->
+            delay(50) // Long enough for the next one to be prepared too early.
+            read += source.open().buffer().use { it.readUtf8() }
+        }
+        assertEquals(listOf("a.txt", "b.txt"), read)
+        assertTrue(copies.none(files::exists))
     }
 
     @Test
