@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds TDLib for iOS from Telegram's source and OpenSSL's, as iosApp/Frameworks/TDJson.xcframework.
 #
-# Needs a Mac with Xcode, cmake, ninja and gperf. Takes about an hour for each platform. Run it again to continue after an
-# interruption.
+# Needs a Mac with Xcode, and cmake, ninja, gperf and openssl@3 from Homebrew. Takes about an hour for each
+# platform. Run it again to continue after an interruption.
 #
 # Usage: tools/tdlib/build-ios.sh [work directory]        PLATFORMS=iphonesimulator is enough for tests.
 set -euo pipefail
@@ -51,10 +51,11 @@ for platform in $PLATFORMS; do
             quietly ../openssl/Configure $target no-shared no-tests no-apps no-docs "$flag" --prefix="$ssl" --libdir=lib &&
             quietly make -s -j"$JOBS" build_libs && quietly make -s install_dev)
     fi
-    # Part of TDLib's source is written by programs that have to run here.
+    # Part of TDLib's source is written by programs that have to run here, so they need OpenSSL for the Mac.
     if [ ! -f generated ]; then
         echo "== Generated source"
-        quietly cmake -G Ninja -S td -B generate -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$ssl" -DOPENSSL_USE_STATIC_LIBS=ON
+        quietly cmake -G Ninja -S td -B generate -DCMAKE_BUILD_TYPE=Release \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
         quietly cmake --build generate --target prepare_cross_compiling --parallel "$JOBS"
         touch generated
     fi

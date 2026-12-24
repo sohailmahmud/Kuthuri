@@ -9,12 +9,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   shared:
+    concurrency: { group: "ios-shared-${{ github.ref }}", cancel-in-progress: true }
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -50,6 +47,8 @@ jobs:
             $(ls iosApp/Sources/*.swift | grep -v -e TdLibrary -e Argon2)
 
   app:
+    # Building TDLib takes an hour, so a later push waits for it and then finds it in the cache.
+    concurrency: { group: "ios-app-${{ github.ref }}", cancel-in-progress: false }
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -57,7 +56,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: brew install xcodegen gperf ninja
+      - run: brew install xcodegen gperf ninja openssl@3
       - uses: actions/cache/restore@v4
         id: tdlib
         with:

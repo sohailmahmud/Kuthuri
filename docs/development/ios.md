@@ -28,7 +28,7 @@ libraries. It needs `libsqlite3-dev`.
 With `-Pkuthuri.tdlib.hostLibs=<directory>`, where the directory has a Linux build of `libtdjson.so`, `RealTdlibTest` also speaks to
 the real TDLib.
 
-On a Mac with Xcode, `cmake`, `ninja`, `gperf` and `xcodegen`:
+On a Mac with Xcode, and `cmake`, `ninja`, `gperf`, `openssl@3` and `xcodegen` from Homebrew:
 
 1. Build TDLib once. It takes an hour or two:
 
