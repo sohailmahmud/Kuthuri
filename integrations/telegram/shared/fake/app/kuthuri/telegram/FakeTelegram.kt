@@ -120,6 +120,17 @@ internal class FakeTelegram : TdClientFactory {
         is TdApi.DownloadFile -> messages.firstNotNullOf { m ->
             val document = (m.content as? TdApi.MessageDocument)?.document
             listOfNotNull(document?.document, document?.thumbnail?.file).find { it.id == request.fileId }
+        }.let { stored ->
+            // The receiver may move what it gets, and download it again later.
+            TdApi.File().apply {
+                id = stored.id
+                size = stored.size
+                remote = stored.remote
+                local = TdApi.LocalFile().apply {
+                    path = if (stored.local.isDownloadingCompleted) keep(stored.local.path) else stored.local.path
+                    isDownloadingCompleted = stored.local.isDownloadingCompleted
+                }
+            }
         }
         else -> TdApi.Ok()
     }

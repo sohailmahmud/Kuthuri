@@ -48,7 +48,11 @@ class SampleTelegramTest {
                 )
                 val ref = provider.upload(container.ref, file, ObjectManifest(ManifestKind.OBJECT, version), null) {}
                 FileSystem.SYSTEM.delete(file)
-                assertEquals("content", FileSystem.SYSTEM.read(provider.download(ref) {}) { readUtf8() })
+                repeat(2) {
+                    val download = provider.download(ref) {}
+                    assertEquals("content", FileSystem.SYSTEM.read(download) { readUtf8() })
+                    FileSystem.SYSTEM.delete(download) // The app moves it away.
+                }
             }
         } finally {
             scope.cancel()
