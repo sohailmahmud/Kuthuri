@@ -6,6 +6,8 @@ account or on an iPhone yet.
 | Part | Where |
 |---|---|
 | Screens | `iosApp/Sources`, in SwiftUI. They only show state and pass on what was tapped |
+| Where the user is | `Router`: the tab, the folders opened in it, sheets and selection. It tells `ExplorerModel` what to list |
+| Colours, buttons, empty pages | `Look.swift`. The accent colour and the icon are in `Assets.xcassets` |
 | What screens show and do | The models in `shared`, such as `ExplorerModel`, which Android uses too. `Apple…` subclasses add what needs iOS or is awkward to call from Swift |
 | Telegram | The same session and storage provider as on Android, in `integrations/telegram/shared`. `integrations/telegram/ios` has Kotlin copies of the TDLib classes they use and turns them into TDLib's JSON |
 | Encryption | CryptoKit for AES-GCM, the reference implementation for Argon2id. The vault's format is common code |
@@ -54,9 +56,19 @@ On a Mac with Xcode, and `cmake`, `ninja`, `gperf`, `openssl@3` and `xcodegen` f
 pretend Telegram of the shared tests in place of TDLib (`KUTHURI_SAMPLE=true` and the Swift condition `SAMPLE`). Both save pictures
 of the screens, which the workflow keeps as `screenshots`.
 
-The [iOS workflow](../../.github/workflows/ios.yml) does this in a simulator on every push that touches shared code.
+The [iOS workflow](../../.github/workflows/ios.yml) does this in a simulator on every push that touches shared code, with the newest
+Xcode 26. It takes the filled screens on an iPhone and an iPad with the newest iOS, and on an iPhone with the oldest iOS it has.
 
 When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` finds names and types TDLib does not know.
+
+## How the screens are arranged
+
+- **Photos, Files and Vault are tabs, and Search is beside them.** On an iPad they are in a sidebar, with the folders and tags.
+- **One listing serves all tabs,** because `ExplorerModel` has one. `Listed` keeps what a page showed last, and takes a new listing
+  only while its page is in sight and the listing is the one it asked for.
+- **Activity and Settings are sheets,** opened from the buttons at the top. Backup, import, storage and devices are in Settings.
+- **Bars, tabs and sheets are the system's own.** They get the glass look on iOS 26 by themselves, and the older look before it.
+- **The photo viewer fetches originals only to show them.** They are deleted when the page goes away, and leave nothing in Activity.
 
 ## What iOS does differently
 
@@ -75,7 +87,7 @@ When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` fin
 ## Before a release
 
 - A test on an iPhone with a real account: photo access, iCloud originals, a night of background backup, Keychain after a restart
-- An Apple Developer membership, signing, an app icon and the App Store's texts
+- An Apple Developer membership, signing and the App Store's texts
 - The App Store's questions on privacy and on encryption. The app encrypts files itself, with standard methods
 - Apple's rule 5.2.2 wants an app that uses another service to be allowed to by that service's terms. The question to Telegram in
   [the terms review](../telegram/terms-review.md) is therefore needed here too
