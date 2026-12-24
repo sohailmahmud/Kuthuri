@@ -85,14 +85,16 @@ struct Doorway: View {
         GeometryReader { space in
             let width = min(space.size.width * 0.72, 340)
             ZStack(alignment: .top) {
-                wall
                 Arch().fill(frame).frame(width: width, height: space.size.height * 0.72).padding(.top, space.size.height * 0.2)
                 Arch().fill(inside)
                     .frame(width: width * 0.72, height: space.size.height * 0.72 - width * 0.14)
                     .padding(.top, space.size.height * 0.2 + width * 0.14)
             }
+            .frame(maxWidth: .infinity)
         }
-        .ignoresSafeArea()
+        // The sides stay clear of an iPad's sidebar, so that the door is behind what is written on it.
+        .ignoresSafeArea(edges: .vertical)
+        .background { wall.ignoresSafeArea() }
         .accessibilityHidden(true)
     }
 }

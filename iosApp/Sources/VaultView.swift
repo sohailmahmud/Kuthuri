@@ -274,9 +274,9 @@ private struct Unlock: View {
     @ViewBuilder private var field: some View {
         Group {
             if isRecovering {
-                TextField("Recovery key", text: $key, axis: .vertical).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                TextField("Recovery key", text: $key, prompt: hint("Recovery key"), axis: .vertical).textInputAutocapitalization(.characters).autocorrectionDisabled()
             } else {
-                SecureField("Password", text: $password).textContentType(.password).onSubmit(open)
+                SecureField("Password", text: $password, prompt: hint("Password")).textContentType(.password).onSubmit(open)
             }
         }
         .padding(.horizontal, 20)
@@ -284,6 +284,9 @@ private struct Unlock: View {
         .foregroundStyle(.white)
         .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
     }
+
+    /// The system's own colour is hard to read on the door.
+    private func hint(_ text: String) -> Text { Text(text).foregroundColor(.white.opacity(0.75)) }
 
     private func quiet(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action).foregroundStyle(Color.cream).frame(minHeight: 44)
