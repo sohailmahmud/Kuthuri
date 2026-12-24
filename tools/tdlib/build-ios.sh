@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds TDLib for iOS from Telegram's source and OpenSSL's, as iosApp/Frameworks/TDJson.xcframework.
 #
-# Needs a Mac with Xcode, and cmake, ninja, gperf and openssl@3 from Homebrew. Takes about an hour for each
+# Needs a Mac with Xcode, and cmake, ninja, gperf and openssl@3 from Homebrew. Takes ten minutes to an hour for each
 # platform. Run it again to continue after an interruption.
 #
 # Usage: tools/tdlib/build-ios.sh [work directory]        PLATFORMS=iphonesimulator is enough for tests.

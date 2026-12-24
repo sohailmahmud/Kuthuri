@@ -30,7 +30,7 @@ the real TDLib.
 
 On a Mac with Xcode, and `cmake`, `ninja`, `gperf`, `openssl@3` and `xcodegen` from Homebrew:
 
-1. Build TDLib once. It takes an hour or two:
+1. Build TDLib once. It takes from twenty minutes to two hours, depending on the Mac:
 
    ```bash
    tools/tdlib/build-ios.sh
