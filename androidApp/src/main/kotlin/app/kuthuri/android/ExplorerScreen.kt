@@ -91,13 +91,10 @@ fun ExplorerScreen(viewModel: ExplorerViewModel = koinViewModel(), vault: VaultV
         BackHandler(nav.canGoBack, nav::stepBack)
         // Screen readers must not wander behind a sheet.
         Box(if (isCovered) Modifier.clearAndSetSemantics {} else Modifier) {
-            // The other side of the door.
-            if (nav.area == Area.VAULT && vaultStatus is VaultStatus.Locked) {
-                LightClock()
-                KuthuriTheme(isDark = true) { Areas(nav, state, isWide, viewModel, vault, vaultStatus) }
-            } else {
-                Areas(nav, state, isWide, viewModel, vault, vaultStatus)
-            }
+            // The other side of the door. Always one theme around all, or the pages would forget where they were scrolled to.
+            val isLocked = nav.area == Area.VAULT && vaultStatus is VaultStatus.Locked
+            if (isLocked) LightClock()
+            KuthuriTheme(isLocked || isDark) { Areas(nav, state, isWide, viewModel, vault, vaultStatus) }
         }
         nav.viewed?.let { PhotoViewer(it, viewModel) { nav.viewed = null } }
         when (nav.sheet) {
