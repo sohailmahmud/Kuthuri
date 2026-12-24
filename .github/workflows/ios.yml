@@ -20,10 +20,12 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
       - name: Tests in the simulator
-        run: >
-          ./gradlew -Pkuthuri.ios=true --continue
-          :core:storage:iosSimulatorArm64Test :core:security:iosSimulatorArm64Test :core:database:iosSimulatorArm64Test
-          :features:transfers:iosSimulatorArm64Test :features:imports:iosSimulatorArm64Test
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$device" -b
+          ./gradlew -Pkuthuri.ios=true -Pkuthuri.simulator="$device" --continue \
+          :core:storage:iosSimulatorArm64Test :core:security:iosSimulatorArm64Test :core:database:iosSimulatorArm64Test \
+          :features:transfers:iosSimulatorArm64Test :features:imports:iosSimulatorArm64Test \
           :integrations:telegram:ios:iosSimulatorArm64Test :shared:iosSimulatorArm64Test
       # The whole app is built below, but that can wait for TDLib. This finds mistakes in minutes.
       - name: Screens

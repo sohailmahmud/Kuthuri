@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
+
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
     id("com.android.kotlin.multiplatform.library")
@@ -31,4 +33,12 @@ kotlin {
 // A test on a machine elsewhere leaves nothing but its log.
 tasks.withType<AbstractTestTask>().configureEach {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// By default the tests run without the simulator being started, and so without services of iOS such as the one that knows file types.
+providers.gradleProperty("kuthuri.simulator").orNull?.let { booted ->
+    tasks.withType<KotlinNativeSimulatorTest>().configureEach {
+        standalone = false
+        device = booted
+    }
 }
