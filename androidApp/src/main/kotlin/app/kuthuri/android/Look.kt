@@ -88,9 +88,9 @@ val Gray = Color(0xFF6C6C74)
 private val light = lightColorScheme(
     primary = Brand, onPrimary = Color.White, primaryContainer = Color(0xFFD3E4E0), onPrimaryContainer = Brand,
     background = Color(0xFFF2F2F7), onBackground = Color.Black,
-    surface = Color.White, onSurface = Color.Black, onSurfaceVariant = Color(0xFF6A6A70),
+    surface = Color.White, onSurface = Color.Black, onSurfaceVariant = Color(0xFF66666C),
     surfaceContainer = Color.White, surfaceContainerLow = Color.White, surfaceContainerHigh = Color(0xFFE6E6EB),
-    outline = Color(0xFFB9B9BF), outlineVariant = Color(0xFFDFDFE2), error = Color(0xFFD92D20), onError = Color.White,
+    outline = Color(0xFFB9B9BF), outlineVariant = Color(0xFFDFDFE2), error = Color(0xFFC9261A), onError = Color.White,
 )
 
 private val dark = darkColorScheme(

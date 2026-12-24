@@ -240,6 +240,6 @@ fun Modifier.field(label: String) = fillMaxWidth().heightIn(min = 52.dp).padding
 
 @Composable
 fun FieldBox(label: String, isEmpty: Boolean, content: @Composable () -> Unit) = Box(contentAlignment = Alignment.CenterStart) {
-    if (isEmpty) Text(label, color = MaterialTheme.colorScheme.outline)
+    if (isEmpty) Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
     content()
 }

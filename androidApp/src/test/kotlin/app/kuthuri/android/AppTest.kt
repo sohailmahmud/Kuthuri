@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -42,6 +43,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.toSize
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.exifinterface.media.ExifInterface
@@ -169,8 +171,23 @@ class AppTest {
             texts.any { compose.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() }
         }
 
+    /** Everything that can be tapped says what it is and is large enough to hit. */
+    private fun checkButtons(screen: String) {
+        for (node in compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
+            val texts = node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text } +
+                node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
+            assertTrue(texts.any { it.isNotBlank() }, "$screen: no label at ${node.boundsInRoot}")
+            val area = node.touchBoundsInRoot
+            val side = minOf(area.width, area.height) / node.layoutInfo.density.density
+            // Those partly scrolled away are cut off.
+            val isWhole = node.boundsInRoot.size == node.size.toSize()
+            assertTrue(!isWhole || side >= 43.9f, "$screen: ${texts.first()} is only $side dp")
+        }
+    }
+
     /** Kept under build/ for looking at; nothing compares against them. */
     private fun screenshot(name: String) {
+        checkButtons(name)
         val file = File("build/screenshots/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use {
             compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
