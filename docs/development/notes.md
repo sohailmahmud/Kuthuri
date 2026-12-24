@@ -68,6 +68,8 @@
 
 - **iOS runs the same Telegram code, not a second version of it.** TDLib gives Android Java classes and iOS JSON. A Kotlin copy of the
   classes that are used closes the gap, so what was tested for one is tested for both. The tests run through JSON as well.
+- **Each app has its own screens, but one logic behind them.** Compose on Android and SwiftUI on iOS look and behave as people
+  expect there. The models are common code, so Android's tests cover most of what the iOS screens do.
 - **On iOS the app plans its own work.** `AutomaticWork` works out what is due from the database each time, so it does not matter when
   iOS stops or wakes it.
 

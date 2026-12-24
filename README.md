@@ -1,7 +1,7 @@
 # Kuthuri
 
 A personal cloud for Android that keeps files in a private channel in your own Telegram account. No application
-server. The logic is Kotlin Multiplatform and also runs on iOS, where the screens are still missing: see
+server. The logic is Kotlin Multiplatform. There is an iOS app too, not yet tried on an iPhone: see
 [docs/development/ios.md](docs/development/ios.md).
 
 **Status:** Version 0.9.0, ready for a first test on a phone. Everything below is built and covered by automated tests, but has
@@ -68,8 +68,8 @@ The screen tests download an Android system image for each version they cover, a
 | `integrations/telegram/ios` | TDLib through JSON, for iOS |
 | `core/testing` | What tests need from the machine they run on |
 | `androidApp` | Compose UI, WorkManager, Keystore |
-| `shared` | What `androidApp` has besides its screens, for iOS: scheduling, photo library, Keychain, background work |
-| `iosApp` | A host for `shared`, without screens yet |
+| `shared` | What the screens of both apps show and do. For iOS also scheduling, photo library, Keychain, background work |
+| `iosApp` | SwiftUI |
 
 - [User guide](docs/user-guide.md)
 - [Privacy policy](docs/legal/privacy-policy.md) and [licenses](docs/legal/licenses.md), which are also in the app

@@ -1,10 +1,12 @@
 # iOS
 
-Everything below the screens is written. `iosApp` is a host for it that shows the sign-in state, not an app for people. The
-choice between SwiftUI and Compose Multiplatform for the screens is open.
+The app in `iosApp` has the same functions as the Android app, with screens in SwiftUI. It has not been used with a real Telegram
+account or on an iPhone yet.
 
 | Part | Where |
 |---|---|
+| Screens | `iosApp/Sources`, in SwiftUI. They only show state and pass on what was tapped |
+| What screens show and do | The models in `shared`, such as `ExplorerModel`, which Android uses too. `Apple…` subclasses add what needs iOS or is awkward to call from Swift |
 | Telegram | The same session and storage provider as on Android, in `integrations/telegram/shared`. `integrations/telegram/ios` has Kotlin copies of the TDLib classes they use and turns them into TDLib's JSON |
 | Encryption | CryptoKit for AES-GCM, the reference implementation for Argon2id. The vault's format is common code |
 | Secrets | `KeychainSecretStore`. Kept on the device, and out of backups of it |
@@ -47,6 +49,9 @@ On a Mac with Xcode, `cmake`, `ninja`, `gperf` and `xcodegen`:
    cd iosApp && xcodegen && open Kuthuri.xcodeproj
    ```
 
+`Observed` follows a Kotlin flow from a view. It casts the values, so the compiler does not notice a wrong type there.
+`ScreenTests` does. It also saves a picture of each screen, which the workflow keeps as `screenshots`.
+
 The [iOS workflow](../../.github/workflows/ios.yml) does this in a simulator on every push that touches shared code.
 
 When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` finds names and types TDLib does not know.
@@ -67,10 +72,8 @@ When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` fin
 
 ## Before a release
 
-- The screens
 - A test on an iPhone with a real account: photo access, iCloud originals, a night of background backup, Keychain after a restart
 - An Apple Developer membership, signing, an app icon and the App Store's texts
 - The App Store's questions on privacy and on encryption. The app encrypts files itself, with standard methods
-- The licenses in the app: Argon2 (CC0 or Apache 2.0) and cryptography-kotlin (Apache 2.0) come in addition to Android's
 - Apple's rule 5.2.2 wants an app that uses another service to be allowed to by that service's terms. The question to Telegram in
   [the terms review](../telegram/terms-review.md) is therefore needed here too
