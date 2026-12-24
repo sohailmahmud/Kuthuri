@@ -253,7 +253,6 @@ private struct ItemView: View {
     @ObservedObject var isBusy: Observed<Bool>
     let messages: Observed<any Message>
     @State private var image: UIImage?
-    @State private var shared: SharedItems?
     @State private var isDeleting = false
     @Environment(\.dismiss) private var dismiss
 
@@ -273,7 +272,7 @@ private struct ItemView: View {
                 Section {
                     if item.entry.isAvailable {
                         Button("Share or save", systemImage: "square.and.arrow.up") {
-                            kuthuri.vault.openCopy(item: item) { shared = SharedItems(items: [$0]) }
+                            kuthuri.vault.openCopy(item: item) { share([$0]) }
                         }
                         .disabled(isBusy.value ?? false)
                     } else {
@@ -285,7 +284,6 @@ private struct ItemView: View {
             .messages(messages)
         }
         .task { if isImage { image = (try? await kuthuri.vault.image(item: item)).flatMap { UIImage(data: $0) } } }
-        .sheet(item: $shared) { ShareSheet(items: $0.items) }
         .confirm(
             "Delete forever?", isShown: $isDeleting, action: "Delete forever",
             explanation: "This also deletes it from your Telegram account. It cannot be undone."

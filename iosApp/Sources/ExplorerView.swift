@@ -25,7 +25,6 @@ struct ExplorerView: View {
     @StateObject private var messages = Observed<any Message>(kuthuri.explorer.messages)
     @State private var over: Over?
     @State private var prompt: Prompt?
-    @State private var shared: SharedItems?
 
     private var explorer: AppleExplorer { kuthuri.explorer }
 
@@ -46,11 +45,10 @@ struct ExplorerView: View {
             .sheet(isPresented: Binding(get: { now.detailsOf != nil }, set: { if !$0 { explorer.showFile(file: nil) } })) {
                 DetailsView(messages: messages)
             }
-            .sheet(item: $shared) { ShareSheet(items: $0.items) }
             .onReceive(sharing.$value) { ready in
                 guard let ready else { return }
                 explorer.shared()
-                shared = SharedItems(items: explorer.urls(shareable: ready))
+                share(explorer.urls(shareable: ready))
             }
             .modifier(Prompts(prompt: $prompt))
         }

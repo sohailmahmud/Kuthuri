@@ -87,20 +87,19 @@ extension View {
     }
 }
 
-/// The system's sheet for sending files or text to other apps, or saving them.
-struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
-struct SharedItems: Identifiable {
-    let id = UUID()
-    let items: [Any]
+/// Opens the system's sheet for sending files to other apps, or saving them. It goes over whatever is shown, because the files can
+/// be ready at any time, and a SwiftUI view cannot show a second sheet while its first is open.
+@MainActor
+func share(_ files: [URL]) {
+    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    guard !files.isEmpty, var top = window?.rootViewController else { return }
+    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+    // An iPad shows it next to something.
+    sheet.popoverPresentationController?.sourceView = top.view
+    sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+    sheet.popoverPresentationController?.permittedArrowDirections = []
+    top.present(sheet, animated: true)
 }
 
 /// A button that adds photos or files. Photos are not among the files on iOS.

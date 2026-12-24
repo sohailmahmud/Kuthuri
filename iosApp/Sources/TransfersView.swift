@@ -5,7 +5,6 @@ import SwiftUI
 struct TransfersView: View {
     @StateObject private var jobs = Observed<[TransferJob]>(kuthuri.explorer.jobs)
     @State private var opened: URL?
-    @State private var shared: SharedItems?
 
     private var explorer: AppleExplorer { kuthuri.explorer }
 
@@ -15,7 +14,6 @@ struct TransfersView: View {
                 List(all, rowContent: row)
                     .listStyle(.plain)
                     .quickLookPreview($opened)
-                    .sheet(item: $shared) { ShareSheet(items: $0.items) }
             }
         } else {
             Color.clear
@@ -38,7 +36,7 @@ struct TransfersView: View {
                 case .completed where job.direction == .restore && !isSealed:
                     Button("Open") { opened = explorer.url(job: job) }
                     Button("Share or save", systemImage: "square.and.arrow.up") {
-                        shared = SharedItems(items: [explorer.url(job: job)])
+                        share([explorer.url(job: job)])
                     }
                     .labelStyle(.iconOnly)
                 default: EmptyView()

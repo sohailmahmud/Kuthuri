@@ -40,6 +40,12 @@ final class SampleTests: XCTestCase {
         return file
     }
 
+    private func top(_ window: UIWindow) -> UIViewController? {
+        var top = window.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
     func testFromSigningInToAFullLibrary() async throws {
         let app = try XCTUnwrap(try scene.windows.first)
         let auth = Observed<any AuthState>(kuthuri.auth.state)
@@ -92,6 +98,11 @@ final class SampleTests: XCTestCase {
         try await picture("7-folder", of: app)
         explorer.showFile(file: try file("beach.jpg"))
         try await picture("8-details", of: app)
+        // Over the details, which stay open.
+        explorer.shareFile(file: try file("beach.jpg"))
+        try await wait("the share sheet") { self.top(app) is UIActivityViewController }
+        try await picture("8b-share", of: app)
+        top(app)?.dismiss(animated: false)
         explorer.download(version: try file("beach.jpg").version)
         explorer.showFile(file: nil)
         let jobs = Observed<[TransferJob]>(explorer.jobs)
