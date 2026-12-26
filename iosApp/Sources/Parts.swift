@@ -80,9 +80,11 @@ extension View {
 @MainActor
 func share(_ files: [URL]) {
     guard !files.isEmpty else { return }
+    // Making it can take seconds, in which what is on top may change.
+    let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
     Task { @MainActor in
         for _ in 0..<100 {
-            if let top = topmost() { return share(files, over: top) }
+            if let top = topmost() { return show(sheet, over: top) }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -101,8 +103,7 @@ private func topmost() -> UIViewController? {
 }
 
 @MainActor
-private func share(_ files: [URL], over top: UIViewController) {
-    let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+private func show(_ sheet: UIActivityViewController, over top: UIViewController) {
     // An iPad shows it next to something.
     sheet.popoverPresentationController?.sourceView = top.view
     sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)

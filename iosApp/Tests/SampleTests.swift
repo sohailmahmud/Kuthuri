@@ -59,6 +59,18 @@ final class SampleTests: XCTestCase {
         try await wait("the share sheet over one that was opening") { self.top(window) is UIActivityViewController }
         top(window)?.dismiss(animated: false)
         try await wait("the share sheet to go") { self.top(window) === other }
+        // A slow phone has not put it on the screen yet. The system then drops whatever is to be shown over it.
+        let place = try XCTUnwrap(other.view.superview)
+        other.view.removeFromSuperview()
+        other.present(UIViewController(), animated: false)
+        XCTAssertNil(other.presentedViewController)
+        share([file])
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNil(other.presentedViewController)
+        place.addSubview(other.view)
+        try await wait("the share sheet over one that was not on the screen") { self.top(window) is UIActivityViewController }
+        top(window)?.dismiss(animated: false)
+        try await wait("the share sheet to go again") { self.top(window) === other }
         other.dismiss(animated: true)
         share([file])
         try await wait("the share sheet after one that was closing") { self.top(window) is UIActivityViewController }
