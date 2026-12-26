@@ -65,5 +65,8 @@ spare account.
 38. **Reporting:** About opens before and after signing in. The report names no file and can be shared.
 39. **Viewer:** open a photo, swipe to others, pinch and tap twice to enlarge, and turn the phone. It becomes sharp once the
     original is there. A video plays.
-40. **TalkBack:** go through every tab, a sheet, the viewer and the vault. Each button says what it does, and nothing behind
+40. **Going on in the background, iOS 26:** start a backup of several hundred photos with Back up now and leave the app. The system shows
+    its progress, and it goes on. End it there: the app goes on with it when it is open, and nothing is sent twice. Turn off Wi-Fi during
+    another: the display ends, and the backup goes on once there is Wi-Fi.
+41. **TalkBack:** go through every tab, a sheet, the viewer and the vault. Each button says what it does, and nothing behind
     an open sheet is read.

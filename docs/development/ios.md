@@ -91,7 +91,7 @@ When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` fin
 
 - A test on an iPhone with a real account: photo access, iCloud originals, a night of background backup, Keychain after a restart
 - "Back up now" on an iPhone with iOS 26, then leaving the app: a simulator cannot run this
-- An Apple Developer membership, signing and the App Store's texts
-- The App Store's questions on privacy and on encryption. The app encrypts files itself, with standard methods
+- An Apple Developer membership and signing
+- The App Store's questions. [Answers and texts](../release/app-store.md) are prepared. The one on encryption is still to decide
 - Apple's rule 5.2.2 wants an app that uses another service to be allowed to by that service's terms. The question to Telegram in
   [the terms review](../telegram/terms-review.md) is therefore needed here too

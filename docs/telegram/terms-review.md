@@ -9,6 +9,8 @@ asked before publishing: whether an app that stores files but is no messenger is
 
 ## The open question
 
+[A draft to send](question.md) is ready.
+
 - The API is offered "to create Telegram-like messaging applications". Rule 1.3 says "all the basic features of the main
   Telegram apps" must function correctly in a client. Kuthuri has no chats, so read strictly it does not comply. Nothing
   in the terms forbids storing files, and Telegram itself advertises "unlimited cloud storage", but that describes its own

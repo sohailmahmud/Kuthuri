@@ -1,0 +1,37 @@
+Kuthuri turns your own Telegram account into a place for your files and photos.
+
+It uses the Telegram API and needs a Telegram account. It is an independent app, not made or endorsed by Telegram.
+
+YOUR FILES, IN ORDER
+• Folders, tags, favorites, search and a trash
+• Photos and videos by the month they were taken
+• See your library without a connection; open files when you need them
+• Every download is checked against the original
+
+BACKUP
+• Copies new photos and videos from the albums you choose, and folders from Files
+• Originals, with Live Photos complete
+• Only on Wi-Fi or while charging, if you like
+• Deleting a photo on your device never deletes its copy
+
+ON ALL YOUR DEVICES
+• Folders, tags and versions stay in step
+• If a file was changed on two devices, you choose the version. Nothing is overwritten
+
+A VAULT FOR WHAT IS PRIVATE
+• Files in the vault are encrypted on your device before they are sent
+• Only your password or recovery key opens them. If you lose both, nobody can get the files back
+
+BRING YOUR FILES ALONG
+• Import ZIP files, folders, Google Photos exports and Telegram chat exports
+
+PRIVACY
+• No server of ours, no advertising, no tracking
+• Files are kept in a private channel in your account
+• Files outside the vault are not end-to-end encrypted, so Telegram can technically read them
+
+GOOD TO KNOW
+• Each file can be up to 2 GB
+• Your files depend on your Telegram account. If it is closed or restricted, or Telegram changes what it allows, you may lose access. Keep another copy of anything you cannot do without
+• iOS decides when an app may work in the background, mostly at night while charging. Open the app from time to time during the first backup of a large library
+• Apps, messages and settings are not backed up

@@ -81,21 +81,27 @@
 
 ## Open before release
 
+Each of the first four changes what users get, so the publisher chooses. The suggestion is to release without them.
+
 - **Importing from an existing Telegram channel** is not built. It would read messages of a channel the user picks, which
-  needs rules for whose content that is and how much to load.
+  needs rules for whose content that is and how much to load. *Suggestion: later, once Telegram has answered. Exports of a chat can
+  already be imported.*
 - **Journal encryption.** The blueprint asks for an encrypted journal. A second device could only read one with a key
   the user carries over, which is the recovery key of the security phase. The vault now has such a key, but not every user
   has a vault. Until then folder and tag names are as
-  readable to Telegram as file names already were.
+  readable to Telegram as file names already were. *Suggestion: later, and only for those who have a vault. Encrypting it for everyone
+  would mean that losing a key loses the order of all files.*
 - **Version retention.** The blueprint lists it under backup. Every version is kept until the file is deleted for good.
-  Removing old ones needs a deletion record that other devices do not take for a deleted file.
+  Removing old ones needs a deletion record that other devices do not take for a deleted file. *Suggestion: keep all, and later let the
+  user remove old ones by hand. Nothing is lost by itself that way.*
 - **Local index encryption.** The index is protected by the app sandbox and by the encryption Android applies to all app
   data. The blueprint asks for encrypted sensitive metadata. Vault details already are. For the rest it would take a
-  bundled SQLite with encryption, which adds several megabytes and has to be tested on phones.
+  bundled SQLite with encryption, which adds several megabytes and has to be tested on phones. *Suggestion: leave it.*
 - **Foreground time limit.** Android 15 and later limit `dataSync` foreground services to 6 hours a day. A long
   backup is then stopped and continues later. Scheduled runs usually may not start one at all and get about ten minutes
   at a time, so a file that takes longer needs "Back up now" with the app open. User-initiated data transfer jobs could
   help.
 - **Google Play's photo policy.** The declaration is written, in [store.md](../release/store.md). Google decides.
 - **Telegram terms.** Reviewed in [terms-review.md](../telegram/terms-review.md). Whether Telegram accepts an app that only stores
-  files is a question for Telegram itself.
+  files is a question for Telegram itself. [A draft of it](../telegram/question.md) is ready.
+- **Apple's question about encryption** needs a judgement. See [app-store.md](../release/app-store.md).

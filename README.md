@@ -35,7 +35,8 @@ Needs JDK 21 and Android SDK platforms 37.0 and 37.1.
 ## Release
 
 [Making a release](docs/release/releasing.md) covers signing, TDLib from source and rolling out, [Beta](docs/release/beta.md)
-who tests what, and [Google Play](docs/release/store.md) the store's questions. Its texts and pictures are in `fastlane/`.
+who tests what, and [Google Play](docs/release/store.md) and [App Store](docs/release/app-store.md) the stores' questions. Their texts,
+and Google Play's pictures, are in `fastlane/`.
 
 ## Test
 

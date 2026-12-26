@@ -21,9 +21,14 @@ being sent and fetched, and Settings.
 
 ## Backup
 
-Open Settings, then **Backup**. Choose photo folders or others, and when it may run. Android decides the exact time. If nothing
-happens overnight, open the phone's settings for Kuthuri and allow it to use the battery without restriction. For a large first
-backup, use **Back up now** with the phone charging, and expect it to take days: Telegram limits how fast files can be sent.
+Open Settings, then **Backup**. Choose photo folders, albums or others, and when it may run. For a large first backup, use **Back up
+now** with the phone charging, and expect it to take days: Telegram limits how fast files can be sent.
+
+- **On Android** the system decides the exact time. If nothing happens overnight, open the phone's settings for Kuthuri and allow it to
+  use the battery without restriction.
+- **On an iPhone or iPad** a scheduled backup mostly runs at night while charging, and never after you close the app from the app
+  switcher. What you start with **Back up now** can go on after you leave the app from iOS 26, with its progress shown by the system.
+  Before iOS 26 keep the app open. Either way, open it from time to time until the first backup is complete.
 
 Deleting a photo on the phone does not delete its copy. The backup covers files, not apps, messages or settings.
 

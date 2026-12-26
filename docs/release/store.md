@@ -3,16 +3,18 @@
 Texts and pictures are in `fastlane/metadata/android/en-US`, laid out so that `fastlane supply` or a person can upload them. The
 screenshots come from the test `looksRightWithAFullLibrary`, which writes them to `androidApp/build/screenshots/store-*.png`.
 
-The answers below follow from the code on 23 December 2026 and Google's help pages of that day. The publisher declares them,
+The [App Store](app-store.md) has its own. The answers below follow from the code on 23 December 2026 and Google's help pages of that day. The publisher declares them,
 so read them before submitting.
 
 ## Before the first upload
 
-- **Ask Telegram** whether an app that only stores files may use its API. See the [terms review](../telegram/terms-review.md). A no
+- **Ask Telegram** whether an app that only stores files may use its API. See the [terms review](../telegram/terms-review.md), and
+  [a draft of the question](../telegram/question.md). A no
   after launch would cut users off from their files.
 - The package name `app.kuthuri` can never be changed once uploaded.
 - The privacy policy needs a public web address. The repository is public, so the page of `docs/legal/privacy-policy.md` on
-  GitHub works. A website works too. The app shows the same text under About.
+  GitHub works. A website works too. The app shows the same text under About. An address on GitHub holds the branch's name, so
+  settle that name first.
 - The support address is shown to everyone. Use one made for this.
 
 ## App content
@@ -73,4 +75,4 @@ fully automatic backups as a reason for this service, so do not show one.
 
 - Target API 37; Google requires 36 since 31 August 2026.
 - Native code is aligned for 16 KB memory pages.
-- Title, descriptions and pictures are within Google's limits.
+- Title, descriptions and pictures are within Google's limits, and show the app as it has looked since 24 December 2026.
