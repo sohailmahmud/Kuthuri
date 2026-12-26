@@ -1,6 +1,10 @@
 package app.kuthuri.android
 
 import android.app.Application
+import android.app.job.JobParameters
+import android.os.Build
+import android.os.Looper
+import android.os.PersistableBundle
 import androidx.work.Configuration
 import androidx.work.ForegroundUpdater
 import androidx.work.ListenableWorker
@@ -22,6 +26,7 @@ import app.kuthuri.domain.SourceKind
 import app.kuthuri.domain.TransferJob
 import app.kuthuri.domain.TransferState
 import app.kuthuri.domain.TransferStore
+import app.kuthuri.shared.BackupActivity
 import app.kuthuri.storage.StorageException
 import app.kuthuri.storage.StorageProvider
 import app.kuthuri.transfers.StorageCoordinator
@@ -33,7 +38,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
@@ -44,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -55,9 +63,13 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.koin.mp.KoinPlatform
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
 
 /** The background workers with the real engines, and Android's ways of interrupting them. */
 @RunWith(RobolectricTestRunner::class)
@@ -204,5 +216,91 @@ class BackgroundTest {
         WorkManager.getInstance(app).cancelUniqueWork("none").result.get()
         assertIs<WorkInfo.State>(works("backup-p").single().state)
         assertEquals(WorkInfo.State.CANCELLED, works("backup-p").single().state)
+    }
+
+    private suspend fun save(account: Account, id: String, kind: SourceKind = SourceKind.FOLDER) = BackupProfile(
+        ProfileId(id), id, listOf(BackupSource(SourceId(id), kind, "content://gone/tree/x", "Gone")),
+    ).also { get<BackupStore>().save(account.id, it, Clock.System.now()) }
+
+    private suspend fun activity(profile: BackupProfile) = BackupWorker.observe(app).first()[profile.id]
+
+    @Test
+    fun aBackupTheUserStartsIsAJobOfItsOwnWhereAndroidHasThem() = test {
+        val account = signIn()
+        val (backup, import) = save(account, "now") to save(account, "import", SourceKind.IMPORT_FOLDER)
+        BackupWorker.runNow(app, backup)
+        assertEquals(if (Build.VERSION.SDK_INT >= 34) 0 else 1, works("backup-now-now").size)
+        assertEquals(BackupActivity.WAITING, activity(backup))
+        // An import has no schedule that would finish it if the job were lost.
+        BackupWorker.runNow(app, import)
+        assertEquals(NetworkType.UNMETERED, works("backup-now-import").single().constraints.requiredNetworkType)
+        BackupWorker.cancel(app, backup.id)
+        BackupWorker.cancel(app, import.id)
+        WorkManager.getInstance(app).cancelUniqueWork("none").result.get()
+        assertNull(activity(backup))
+    }
+
+    private fun parameters(profile: BackupProfile, stopReason: Int = 0): JobParameters = Shadow.newInstanceOf(JobParameters::class.java).also {
+        ReflectionHelpers.setField(it, "jobId", 7)
+        ReflectionHelpers.setField(it, "extras", PersistableBundle().apply { putString("profile", profile.id.value) })
+        ReflectionHelpers.setField(it, "mStopReason", stopReason)
+    }
+
+    /** The job reports its end on the main thread, which is this one. */
+    private suspend fun until(isTrue: () -> Boolean) {
+        while (!isTrue()) {
+            shadowOf(Looper.getMainLooper()).idle()
+            delay(10)
+        }
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun theUsersJobBacksUpAndTriesAgainOnlyIfThereIsMoreToDo() = test {
+        val profile = save(signIn(), "p")
+        fun run(): Boolean {
+            val job = Robolectric.buildService(BackupJob::class.java).create().get()
+            assertTrue(job.onStartJob(parameters(profile)))
+            runBlocking { until { shadowOf(job).isJobFinished } }
+            return shadowOf(job).isRescheduleNeeded
+        }
+        provider.beforeRead = { throw StorageException.Transient("no route") }
+        assertTrue(run())
+        assertEquals(BackupActivity.WAITING, activity(profile))
+        provider.beforeRead = {}
+        assertFalse(run())
+        assertNull(activity(profile))
+        assertTrue("Gone" in get<BackupStore>().observeRuns(profile.id).first().first().message!!)
+        // Without the profile there is nothing to do, now or later.
+        get<BackupStore>().delete(profile.id)
+        assertFalse(run())
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun theUsersJobCanBeStoppedAtAnyTime() = test {
+        val profile = save(signIn(), "p")
+        val job = Robolectric.buildService(BackupJob::class.java).create().get()
+        for ((reason, startsAgain) in listOf(
+            JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY to true, JobParameters.STOP_REASON_CANCELLED_BY_APP to false,
+        )) {
+            val started = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            provider.beforeRead = {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    stopped.complete(Unit)
+                }
+            }
+            assertTrue(job.onStartJob(parameters(profile)))
+            started.await()
+            assertEquals(BackupActivity.RUNNING, activity(profile))
+            assertEquals(startsAgain, job.onStopJob(parameters(profile, reason)))
+            stopped.await()
+            assertEquals(if (startsAgain) BackupActivity.WAITING else null, activity(profile))
+            assertFalse(shadowOf(job).isJobFinished, "A stopped job must not report its end")
+        }
     }
 }
