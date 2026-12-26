@@ -25,7 +25,7 @@ background work earlier than others.
 > Please try: signing in, adding and opening files, a photo backup overnight, a second device, and the vault. Update when the
 > store offers it.
 >
-> If something goes wrong, open About, then Report a problem, and share the text with what you were doing. It holds no names of
+> If something goes wrong, open Settings, About and privacy, then Report a problem, and share the text with what you were doing. It holds no names of
 > files. Nothing is sent by itself, so we only know what you tell us.
 
 ## Questions that need answers from it

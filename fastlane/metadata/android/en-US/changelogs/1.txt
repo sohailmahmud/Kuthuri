@@ -1,3 +1,3 @@
 First test version. Please keep another copy of everything you store with it.
 
-Try signing in, adding files, backing up photos, and a second device. If something goes wrong, choose About, then Report a problem.
+Try signing in, adding files, backing up photos, and a second device. If something goes wrong, open Settings, About and privacy, then Report a problem.
