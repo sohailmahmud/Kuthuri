@@ -31,6 +31,8 @@ spare account.
     organisation is kept and reaches a second device.
 18. **Photo backup:** in Backup, add the Camera folder and save. Photos arrive under Backups, and one taken with location
     on still has it after downloading. Take another and choose Back up now: only that one is sent.
+    On Android 14 or later leave the app during a long one: it goes on, shows its progress in a notification, and still does after
+    seven hours. Stop it from the list of active apps: the next scheduled backup sends the rest.
 19. **Conditions:** with Wi-Fi only on, start a backup and switch to mobile data. It stops and says it is waiting, then
     continues on Wi-Fi without sending anything twice.
 20. **Schedule:** leave the phone overnight, charging, after taking photos. They are backed up without opening the app.

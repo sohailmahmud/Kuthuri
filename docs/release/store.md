@@ -68,8 +68,10 @@ Declare `FOREGROUND_SERVICE_DATA_SYNC` for "Network transfer: Backup and restore
 > Uploads and downloads that the user started, with progress in a notification. If deferred, the user waits for a file they
 > asked for. If interrupted, the file continues later from where Telegram has it.
 
-Google wants a video for each. Show a tap on "Back up now", and on "Add files", then the notification. Google does not accept
-fully automatic backups as a reason for this service, so do not show one.
+Google wants a video for each. Show a tap on "Start import", and on "Add files", then the notification. "Back up now" uses the
+service only up to Android 13. From Android 14 it is a user-initiated data transfer job, which Google's policy allows for transfers
+that the user starts. Check whether Play Console asks about it. Google does not accept fully automatic backups as a reason for this
+service, so do not show one.
 
 ## Checked
 
