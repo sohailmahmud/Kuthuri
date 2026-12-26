@@ -46,6 +46,24 @@ final class SampleTests: XCTestCase {
         return top
     }
 
+    /// Files can be ready while something else is just opening or closing.
+    func testFilesAreSharedWhileAnotherSheetIsMoving() async throws {
+        let window = UIWindow(windowScene: try scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let file = try write("note.txt", Data("Hello".utf8))
+        let other = UIViewController()
+        window.rootViewController?.present(other, animated: true)
+        share([file])
+        try await wait("the share sheet over one that was opening") { self.top(window) is UIActivityViewController }
+        top(window)?.dismiss(animated: false)
+        try await wait("the share sheet to go") { self.top(window) === other }
+        other.dismiss(animated: true)
+        share([file])
+        try await wait("the share sheet after one that was closing") { self.top(window) is UIActivityViewController }
+    }
+
     func testFromSigningInToAFullLibrary() async throws {
         let app = try XCTUnwrap(try scene.windows.first)
         let router = Router.shared

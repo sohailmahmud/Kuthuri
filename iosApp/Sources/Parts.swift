@@ -79,9 +79,29 @@ extension View {
 /// be ready at any time, and a SwiftUI view cannot show a second sheet while its first is open.
 @MainActor
 func share(_ files: [URL]) {
+    guard !files.isEmpty else { return }
+    Task { @MainActor in
+        for _ in 0..<100 {
+            if let top = topmost() { return share(files, over: top) }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+}
+
+/// What everything else is under. Nothing while a sheet opens or closes, because the system ignores another one until that is done.
+@MainActor
+private func topmost() -> UIViewController? {
     let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-    guard !files.isEmpty, var top = window?.rootViewController else { return }
-    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+    guard var top = window?.rootViewController else { return nil }
+    while let next = top.presentedViewController {
+        if next.isBeingPresented || next.isBeingDismissed { return nil }
+        top = next
+    }
+    return top.viewIfLoaded?.window == nil ? nil : top
+}
+
+@MainActor
+private func share(_ files: [URL], over top: UIViewController) {
     let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
     // An iPad shows it next to something.
     sheet.popoverPresentationController?.sourceView = top.view
