@@ -46,6 +46,7 @@ and Google Play's pictures, are in `fastlane/`.
 
 These need no device or account. `NativeTdlibTest` is skipped unless given a desktop build of TDLib, and
 [docs/development/manual-test.md](docs/development/manual-test.md) covers what needs a real account.
+The [Android workflow](.github/workflows/android.yml) runs them on every push that touches the app, and builds it.
 The screen tests download an Android system image for each version they cover, about 600 MB in all.
 
 [Hardening](docs/development/hardening.md) says what was tested before release and what is left, and
