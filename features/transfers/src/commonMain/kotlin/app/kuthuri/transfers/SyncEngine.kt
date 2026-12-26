@@ -9,6 +9,7 @@ import app.kuthuri.domain.FileIndex
 import app.kuthuri.domain.FileVersion
 import app.kuthuri.domain.RemoteObject
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.domain.StoredSnapshot
 import app.kuthuri.domain.SyncCursor
 import app.kuthuri.domain.SyncJournal
 import app.kuthuri.domain.VersionId
@@ -16,6 +17,7 @@ import app.kuthuri.storage.JournalPayload
 import app.kuthuri.storage.JournalPayloadCodec
 import app.kuthuri.storage.JournalRecord
 import app.kuthuri.storage.JournalRecord.Body
+import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ObjectManifest
 import app.kuthuri.storage.RemoteEntry
 import app.kuthuri.storage.StorageException
@@ -30,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString
 import okio.FileSystem
+import okio.IOException
 import okio.Path
 
 data class SyncReport(
@@ -55,13 +58,24 @@ class SyncEngine(
     private val deviceName: String,
     private val clock: Clock,
     private val io: CoroutineDispatcher,
+    private val entriesPerSnapshot: Int = ENTRIES_PER_SNAPSHOT,
 ) {
     private val lock = Mutex()
+
+    /** The newest snapshot when old ones were last removed, so as not to read those that have to stay again each time. */
+    private var tidiedAfter: RemoteRef? = null
 
     /** Reads other devices' changes and then publishes this device's. [complete] also looks for lost content. */
     suspend fun sync(account: Account, complete: Boolean = false): SyncReport = lock.withLock {
         val report = pull(account, complete)
         push(account)
+        try {
+            removeOldSnapshots(account)
+        } catch (_: StorageException) {
+            // Nothing depends on it. The next sync tries again.
+        } catch (_: IOException) {
+            // The same.
+        }
         report
     }
 
@@ -98,6 +112,7 @@ class SyncEngine(
         private val dead = mutableSetOf<VersionId>()
         private val sequences = mutableMapOf<DeviceId, MutableSet<Long>>()
         private val lastSeen = mutableMapOf<DeviceId, Instant>()
+        private val snapshots = mutableListOf<StoredSnapshot>()
         private var checkpoint = emptyMap<DeviceId, Long>()
         private var reachedSnapshot = false
         private var newerThanSnapshot = 0
@@ -137,6 +152,7 @@ class SyncEngine(
         }
 
         private suspend fun snapshot(record: JournalRecord, entry: RemoteEntry) {
+            snapshots += StoredSnapshot(entry.ref, ManifestCodec.encode(record), entry.uploadedAt)
             if (reachedSnapshot) return
             if (wantsSnapshot) {
                 // If this one is unreadable, an older one and the entries since then do as well.
@@ -179,6 +195,8 @@ class SyncEngine(
         suspend fun finish(): SyncReport {
             val missing = if (complete) index.markUnseenAsMissing(account.id, seen, recordedBefore = startedAt) else 0
             val since = newerThanSnapshot + if (complete || reachedSnapshot) 0 else cursor.entriesSinceSnapshot
+            // Oldest first, as they were stored: several can have the same time.
+            journal.rememberSnapshots(account.id, snapshots.asReversed())
             journal.saveCursor(account.id, SyncCursor(newest ?: cursor.last, positions, since), clock.now())
             if (complete) index.setLastFullScan(account.id, startedAt)
             return SyncReport(fileRecords, missing)
@@ -212,13 +230,42 @@ class SyncEngine(
             journal.confirmPublished(account.id, entry.sequence)
         }
         val cursor = journal.cursor(account.id)
-        if (cursor.entriesSinceSnapshot >= ENTRIES_PER_SNAPSHOT) {
+        if (cursor.entriesSinceSnapshot >= entriesPerSnapshot) {
             // Taken first: a change made meanwhile may be in the snapshot without being covered, but not the reverse.
             val checkpoint = journal.checkpoint(account.id)
             publish(account, device, sequence = 0, JournalPayload(journal.snapshot(account.id), checkpoint))
             journal.saveCursor(account.id, cursor.copy(entriesSinceSnapshot = 0), clock.now())
         }
     }
+
+    /**
+     * Removes snapshots that nobody can need any more. The device that stored the newest one does this, after reading it back.
+     *
+     * The two newest stay, in case one is damaged or another device is reading it at this moment. So does any that covers an
+     * entry the newest does not: that entry may be gone, and its changes are then kept nowhere else. Entries themselves are
+     * never removed, so a device can always do without snapshots.
+     */
+    private suspend fun removeOldSnapshots(account: Account) {
+        val known = journal.knownSnapshots(account.id)
+        val newest = known.firstOrNull() ?: return
+        if (known.size <= SNAPSHOTS_TO_KEEP || newest.ref == tidiedAfter) return
+        if (newest.asRecord()?.deviceId != index.localDevice(deviceName, clock.now())) return
+        val covered = newest.load()?.checkpoint ?: return
+        for (old in known.drop(SNAPSHOTS_TO_KEEP).take(MAX_REMOVED_AT_ONCE)) {
+            val checkpoint = old.load()?.checkpoint
+            if (checkpoint != null) {
+                if (checkpoint.any { (device, sequence) -> sequence > (covered[device] ?: 0) }) continue
+                provider.delete(old.ref)
+            }
+            // One that is gone or cannot be read is only forgotten. It is not this device's to judge.
+            journal.forgetSnapshot(account.id, old.ref)
+        }
+        tidiedAfter = newest.ref
+    }
+
+    private fun StoredSnapshot.asRecord() = ManifestCodec.decode(record) as? JournalRecord
+
+    private suspend fun StoredSnapshot.load(): JournalPayload? = asRecord()?.let { load(it, ref) }
 
     /** One message is either stored whole or not at all, so nobody can see part of an entry. */
     private suspend fun publish(account: Account, device: DeviceId, sequence: Long, payload: JournalPayload) {
@@ -244,5 +291,9 @@ class SyncEngine(
         const val BATCH_SIZE = 200
         const val MAX_CHANGES_PER_ENTRY = 2_000
         const val ENTRIES_PER_SNAPSHOT = 100
+        const val SNAPSHOTS_TO_KEEP = 2
+
+        /** Each has to be read first. A channel from before they were removed can hold many. */
+        const val MAX_REMOVED_AT_ONCE = 10
     }
 }

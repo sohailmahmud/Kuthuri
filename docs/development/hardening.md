@@ -35,8 +35,8 @@ Telegram account was available, so nothing here replaces [the manual test](manua
 
 ## Recovery
 
-`KillTest` kills the app at every single file, database and network operation of six actions: upload, new version, download,
-deletion, sync and backup. That is about 540 places. After each it starts again, and the test checks that nothing is lost,
+`KillTest` kills the app at every single file, database and network operation of seven actions: upload, new version, download,
+deletion, sync, removing old snapshots and backup. That is about 600 places. After each it starts again, and the test checks that nothing is lost,
 stored twice or left behind, and that a second device agrees.
 
 `LocalDataTest` covers an unreadable database, which is replaced and read again from the channel. Backup settings and changes

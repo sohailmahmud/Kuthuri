@@ -88,6 +88,10 @@ number. A skipped number means an entry is missing: the reader then reads the wh
 the next snapshot repairs it. Each device publishes a snapshot after 100 entries without one. A snapshot is a single
 message, so it is stored either whole or not at all, and it is ignored unless its hash matches.
 
+A device removes old snapshots once it has read back a newer one of its own. The two newest always stay. An older one goes only
+if the newest covers, for every device, at least the entries the older one covers; otherwise it may hold changes of an entry that
+is gone. Entries, files and tombstones are never removed this way, so a reader must work without any particular snapshot.
+
 ## Vault
 
 A vault has a random 256-bit key. All encryption is AES-256-GCM with 12-byte nonces and 16-byte tags, and all derivation

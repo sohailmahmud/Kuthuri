@@ -29,6 +29,9 @@ class FakeCloud(private val clock: Clock) {
     )
 
     val messages = mutableListOf<Stored>()
+
+    /** What devices took away again. */
+    val deleted = mutableListOf<Stored>()
     private var nextId = 1
 
     fun put(manifest: Manifest, content: ByteString?, preview: ByteString? = null): RemoteRef {
@@ -126,6 +129,7 @@ internal class FakeProvider(private val cloud: FakeCloud, private val fs: FileSy
     override suspend fun delete(ref: RemoteRef) {
         life.step()
         beforeDelete()
+        cloud.deleted += cloud.messages.filter { it.ref == ref }
         cloud.messages.removeAll { it.ref == ref }
         life.step()
     }

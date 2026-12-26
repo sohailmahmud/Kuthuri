@@ -30,6 +30,9 @@
   need every device to pick the same one, and would surprise the user of the other.
 - **Snapshots leave out the file index**, which the blueprint lists. Each file's own message already carries it, so a
   copy could only disagree.
+- **Only the device that made the newest snapshot removes old ones,** and keeps the two newest and any that may hold the last copy of
+  a change. A test compares what a new device learns with and without the removed ones, after random edits and lost messages. An
+  earlier version of the app does not notice that some are gone.
 - **A backup is not a mirror.** Deleting a file on the phone never deletes its copy. A file the user deletes from the
   library is not backed up again until it changes on the phone.
 - **Backup settings stay on the device.** Paths and folder permissions mean nothing on another one. What was backed up
@@ -84,7 +87,6 @@
   the user carries over, which is the recovery key of the security phase. The vault now has such a key, but not every user
   has a vault. Until then folder and tag names are as
   readable to Telegram as file names already were.
-- **Old snapshots stay in the channel.** They are small, but nothing removes them.
 - **Version retention.** The blueprint lists it under backup. Every version is kept until the file is deleted for good.
   Removing old ones needs a deletion record that other devices do not take for a deleted file.
 - **Local index encryption.** The index is protected by the app sandbox and by the encryption Android applies to all app

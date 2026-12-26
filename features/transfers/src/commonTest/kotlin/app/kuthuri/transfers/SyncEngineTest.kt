@@ -3,11 +3,13 @@ package app.kuthuri.transfers
 import app.kuthuri.domain.FileEntry
 import app.kuthuri.domain.FileScope
 import app.kuthuri.domain.FolderId
+import app.kuthuri.domain.RemoteRef
 import app.kuthuri.domain.Selection
 import app.kuthuri.domain.TransferOutcome
 import app.kuthuri.storage.JournalRecord
 import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.StorageException
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -16,8 +18,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 
@@ -300,5 +304,121 @@ class SyncEngineTest {
         b.sync()
         assertEquals(3, b.files().size)
         assertNull(b.journal.observePending(b.account().id).first())
+    }
+
+    private fun FakeCloud.snapshots() = records().filter { it.second.isSnapshot }.map { it.first.ref }
+
+    /** Without what devices removed since, or with it. */
+    private fun FakeCloud.copy(scope: TestScope, withDeleted: Boolean) = FakeCloud(TestClock(scope)).also { copy ->
+        copy.messages += if (withDeleted) (messages + deleted).sortedBy { it.ref.value.substringAfter(':').toInt() } else messages
+    }
+
+    private suspend fun Device.library() = files().map { listOf(it.id, it.name, it.folderId, it.isFavorite, it.hasConflict) }
+        .sortedBy { it.toString() } to folders().sorted()
+
+    @Test
+    fun oldSnapshotsAreRemovedAndTheTwoNewestStay() = test { cloud ->
+        val a = Device(this, cloud, "a", clockError = -(3.hours), entriesPerSnapshot = 2) // A wrong clock must not make its own look old.
+        val b = Device(this, cloud, "b", entriesPerSnapshot = 1_000)
+        a.upload("f", "f")
+        val stored = mutableListOf<RemoteRef>()
+        repeat(20) {
+            delay(1_000)
+            a.rename(a.files().single(), "name $it")
+            a.sync()
+            b.sync()
+            stored += cloud.snapshots()
+        }
+        a.sync()
+        assertTrue(stored.distinct().size >= 5)
+        assertEquals(stored.distinct().takeLast(2), cloud.snapshots())
+        assertEquals(stored.distinct().dropLast(2), cloud.deleted.map { it.ref })
+        assertEquals(0, b.overview().conflicts)
+        assertEquals(a.library(), b.library())
+        // Both what is left and what each of the two leads to is complete.
+        assertEquals(a.library(), Device(this, cloud).also { it.sync() }.library())
+        cloud.messages.removeAll { it.ref == cloud.snapshots().last() }
+        assertEquals(a.library(), Device(this, cloud).also { it.sync() }.library())
+        // An entry is never removed.
+        assertEquals((1L..20L).toList(), cloud.records().map { it.second.sequence }.filter { it > 0 }.distinct().sorted().take(20))
+    }
+
+    @Test
+    fun aSnapshotWithTheOnlyCopyOfAChangeStays() = test { cloud ->
+        val a = Device(this, cloud, "a", entriesPerSnapshot = 1)
+        val b = Device(this, cloud, "b", entriesPerSnapshot = 3)
+        a.upload("f", "f")
+        a.sync()
+        b.sync()
+        a.rename(a.files().single(), "only in a's snapshot")
+        a.sync()
+        val theirs = cloud.snapshots().single()
+        // The user deletes the entry before b has read it.
+        cloud.messages.remove(cloud.records().last { it.second.sequence > 0 }.first)
+        repeat(20) {
+            delay(1_000)
+            b.library.setFavorite(b.account().id, setOf(b.files().single().id), it % 2 == 0)
+            b.sync()
+        }
+        repeat(2) { b.sync() } // Reads back its latest one.
+        assertEquals("f", b.files().single().name)
+        assertEquals(3, cloud.snapshots().size)
+        assertTrue(cloud.deleted.isNotEmpty() && theirs in cloud.snapshots())
+    }
+
+    @Test
+    fun failingToRemoveASnapshotIsNoFailureToSync() = test { cloud ->
+        val a = Device(this, cloud, "a", entriesPerSnapshot = 1)
+        a.upload("f", "f")
+        a.provider.beforeDelete = { throw StorageException.Transient("no connection") }
+        repeat(10) {
+            a.rename(a.files().single(), "name $it")
+            a.sync()
+        }
+        assertTrue(cloud.snapshots().size > 3)
+        a.provider.beforeDelete = {}
+        a.sync()
+        assertEquals(2, cloud.snapshots().size)
+    }
+
+    /** Whatever devices did, and whichever entries or snapshots got lost, a new device learns as much as if nothing had been removed. */
+    @Test
+    fun removingSnapshotsNeverChangesWhatANewDeviceLearns() {
+        for (seed in 0 until 25) test { cloud ->
+            val random = Random(seed)
+            val devices = List(3) {
+                Device(this, cloud, "d$it", random.nextInt(-90, 90).minutes, entriesPerSnapshot = random.nextInt(1, 4))
+            }
+            devices[0].upload("one", "one")
+            devices[0].upload("two", "two")
+            devices.forEach { it.sync() }
+            repeat(40) {
+                delay(random.nextLong(3_000))
+                val device = devices.random(random)
+                val file = device.files().random(random)
+                when (random.nextInt(8)) {
+                    0 -> device.folder("folder $it")
+                    1, 2 -> device.rename(file, "name $it")
+                    3 -> device.library.setFavorite(device.account().id, setOf(file.id), random.nextBoolean())
+                    4 -> device.upload("file $it", "content $it")
+                    // Someone tidies up in the Telegram app.
+                    5 -> if (random.nextInt(4) == 0) cloud.records().randomOrNull(random)?.let { (message, _) -> cloud.messages.remove(message) }
+                    else -> Unit
+                }
+                if (random.nextInt(3) > 0) device.sync()
+            }
+            devices.forEach { it.sync() }
+            assertTrue(cloud.deleted.all { ManifestCodec.decode(it.text).let { record -> record is JournalRecord && record.isSnapshot } })
+            for (lost in 0..1) {
+                val learned = listOf(false, true).map { withDeleted ->
+                    val copy = cloud.copy(this, withDeleted)
+                    repeat(lost) { copy.messages.removeAll { it.ref == copy.snapshots().last() } }
+                    val device = Device(this, copy, "new").also { it.sync() }
+                    for (file in device.files()) device.text(file)
+                    device.library()
+                }
+                assertEquals(learned[1], learned[0], "seed $seed, without the newest $lost")
+            }
+        }
     }
 }

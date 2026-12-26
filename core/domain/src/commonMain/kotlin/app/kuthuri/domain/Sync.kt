@@ -27,6 +27,9 @@ data class DevicePosition(
     val lastSeenAt: Instant? = null,
 )
 
+/** A snapshot in the remote store. [record] is what the entry says, for the storage format to read. */
+data class StoredSnapshot(val ref: RemoteRef, val record: String, val storedAt: Instant)
+
 data class SyncCursor(
     /** The newest remote entry already read. Null if the whole remote store has to be read. */
     val last: RemoteRef? = null,
@@ -73,4 +76,12 @@ interface SyncJournal {
 
     /** Which entries [snapshot] includes. Devices with gaps are left out. */
     suspend fun checkpoint(accountId: AccountId): Map<DeviceId, Long>
+
+    /** Notes that [snapshots] are in the remote store. */
+    suspend fun rememberSnapshots(accountId: AccountId, snapshots: List<StoredSnapshot>)
+
+    /** Newest first. */
+    suspend fun knownSnapshots(accountId: AccountId): List<StoredSnapshot>
+
+    suspend fun forgetSnapshot(accountId: AccountId, ref: RemoteRef)
 }

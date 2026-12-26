@@ -103,7 +103,10 @@ internal data class SourceText(
 )
 
 /** One installation of the app. Its clock may be off by [clockError]. */
-internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "test", clockError: Duration = Duration.ZERO) {
+internal class Device(
+    scope: TestScope, cloud: FakeCloud, val name: String = "test", clockError: Duration = Duration.ZERO,
+    entriesPerSnapshot: Int = 100,
+) {
     val clock = TestClock(scope, clockError)
     val life = Life()
     var freeBytes = Long.MAX_VALUE
@@ -119,7 +122,7 @@ internal class Device(scope: TestScope, cloud: FakeCloud, val name: String = "te
     val library = SqlFileLibrary(db, driver, dispatcher, clock)
     val journal = SqlSyncJournal(db, dispatcher)
     val provider = FakeProvider(cloud, fs, life)
-    val sync = SyncEngine(provider, store, journal, fs, "/outbox".toPath(), name, clock, dispatcher)
+    val sync = SyncEngine(provider, store, journal, fs, "/outbox".toPath(), name, clock, dispatcher, entriesPerSnapshot)
     val previews = PreviewStore(provider, store, fs, "/previews".toPath(), dispatcher)
 
     /** Pretends that text starting with "img" is a picture. */

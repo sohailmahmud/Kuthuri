@@ -1,0 +1,10 @@
+-- Remembers which snapshots are in the channel.
+
+CREATE TABLE sync_snapshots (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ref TEXT NOT NULL,
+    -- What its message says, which tells how to read it.
+    record TEXT NOT NULL,
+    stored_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ref)
+);

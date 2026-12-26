@@ -8,6 +8,7 @@ import app.kuthuri.domain.FileScope
 import app.kuthuri.domain.ProfileId
 import app.kuthuri.domain.SourceId
 import app.kuthuri.domain.SourceKind
+import app.kuthuri.storage.JournalRecord
 import app.kuthuri.storage.ManifestCodec
 import app.kuthuri.storage.ManifestKind
 import app.kuthuri.storage.ObjectManifest
@@ -28,6 +29,7 @@ class KillTest {
      * the app starts again, [resume] does what the user or a worker would, and [check] looks at the result.
      */
     private fun atEveryStep(
+        entriesPerSnapshot: Int = SyncEngine.ENTRIES_PER_SNAPSHOT,
         prepare: suspend Device.() -> Unit = {},
         act: suspend Device.() -> Unit,
         resume: suspend Device.() -> Unit,
@@ -38,7 +40,7 @@ class KillTest {
         while (!survived) {
             steps++
             test { cloud ->
-                val device = Device(this, cloud)
+                val device = Device(this, cloud, entriesPerSnapshot = entriesPerSnapshot)
                 device.prepare()
                 device.life.endAfter(steps)
                 try {
@@ -165,6 +167,33 @@ class KillTest {
             sync()
         },
         check = { assertEquals("b.txt", only().name) },
+    )
+
+    @Test
+    fun removingOldSnapshots() = atEveryStep(
+        entriesPerSnapshot = 1,
+        prepare = {
+            upload("a.txt", "a")
+            for (name in listOf("1", "2", "3")) {
+                library.renameFile(account().id, only().id, name)
+                sync()
+            }
+        },
+        // Stores a fourth one, reads it back and removes what it makes needless.
+        act = {
+            library.renameFile(account().id, only().id, "4")
+            sync()
+            sync()
+        },
+        resume = {
+            if (only().name != "4") library.renameFile(account().id, only().id, "4")
+            repeat(3) { sync() }
+        },
+        check = { cloud ->
+            assertEquals("4", only().name)
+            assertEquals(2, cloud.messages.count { (ManifestCodec.decode(it.text) as? JournalRecord)?.isSnapshot == true })
+            assertTrue(cloud.deleted.all { (ManifestCodec.decode(it.text) as? JournalRecord)?.isSnapshot == true })
+        },
     )
 
     @Test

@@ -29,6 +29,16 @@ CREATE TABLE sync_devices (
     PRIMARY KEY (account_id, device_id)
 );
 
+-- Snapshots in the channel, as far as this device has seen them, so that old ones can be removed.
+CREATE TABLE sync_snapshots (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ref TEXT NOT NULL,
+    -- What its message says, which tells how to read it.
+    record TEXT NOT NULL,
+    stored_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ref)
+);
+
 selectSetting:
 SELECT * FROM sync_state WHERE account_id = ? AND entity_id = ? AND property = ?;
 
@@ -82,6 +92,19 @@ SELECT * FROM sync_devices WHERE account_id = ?;
 
 putPosition:
 INSERT OR REPLACE INTO sync_devices(account_id, device_id, seq, has_gap, last_seen_at) VALUES ?;
+
+insertSnapshot:
+INSERT OR IGNORE INTO sync_snapshots(account_id, ref, record, stored_at) VALUES ?;
+
+-- Newest first.
+selectSnapshots:
+SELECT * FROM sync_snapshots WHERE account_id = ? ORDER BY stored_at DESC, rowid DESC;
+
+deleteSnapshot:
+DELETE FROM sync_snapshots WHERE account_id = ? AND ref = ?;
+
+deleteSnapshots:
+DELETE FROM sync_snapshots WHERE account_id = ?;
 
 selectBookkeeping:
 SELECT sync_cursor, clock, assigned_seq, published_seq, entries_since_snapshot, last_synced_at FROM accounts WHERE id = ?;

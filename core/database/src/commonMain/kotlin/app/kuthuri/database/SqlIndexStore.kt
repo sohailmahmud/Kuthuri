@@ -69,6 +69,7 @@ class SqlIndexStore(
             // The journal stayed in the old container, so all of it has to be published again.
             db.syncQueries.unpublishAll(existing.id.value)
             db.syncQueries.deletePositions(existing.id.value)
+            db.syncQueries.deleteSnapshots(existing.id.value)
         }
         checkNotNull(account(provider, accountKey))
     }

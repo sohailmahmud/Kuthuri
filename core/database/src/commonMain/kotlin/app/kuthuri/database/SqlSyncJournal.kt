@@ -10,6 +10,7 @@ import app.kuthuri.domain.DeviceId
 import app.kuthuri.domain.DevicePosition
 import app.kuthuri.domain.JournalEntry
 import app.kuthuri.domain.RemoteRef
+import app.kuthuri.domain.StoredSnapshot
 import app.kuthuri.domain.SyncCursor
 import app.kuthuri.domain.SyncDevice
 import app.kuthuri.domain.SyncJournal
@@ -121,6 +122,21 @@ class SqlSyncJournal(private val db: KuthuriDatabase, private val dispatcher: Co
             .associate { DeviceId(it.device_id) to it.seq }
         val own = sync.selectBookkeeping(accountId.value).executeAsOne().published_seq
         if (local == null || own == 0L) others else others + (DeviceId(local) to own)
+    }
+
+    override suspend fun rememberSnapshots(accountId: AccountId, snapshots: List<StoredSnapshot>) = write {
+        for (it in snapshots) {
+            sync.insertSnapshot(Sync_snapshots(accountId.value, it.ref.value, it.record, it.storedAt.toEpochMilliseconds()))
+        }
+    }
+
+    override suspend fun knownSnapshots(accountId: AccountId): List<StoredSnapshot> = withContext(dispatcher) {
+        sync.selectSnapshots(accountId.value).executeAsList()
+            .map { StoredSnapshot(RemoteRef(it.ref), it.record, Instant.fromEpochMilliseconds(it.stored_at)) }
+    }
+
+    override suspend fun forgetSnapshot(accountId: AccountId, ref: RemoteRef) {
+        write { sync.deleteSnapshot(accountId.value, ref.value) }
     }
 
     private fun Sync_state.toDomain() = Change(entity_id, property_, value_, stamp, DeviceId(device_id))
