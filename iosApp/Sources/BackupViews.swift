@@ -20,7 +20,7 @@ struct BackupsView: View {
                 ForEach(shown) { line($0) }
                 Button("Add a backup", systemImage: "plus") { backups.create(name: "Photos") }
             } header: { if !shown.isEmpty { Text("Backups") } } footer: {
-                Text("Deleting a file on this device never deletes its copy. Copies are not encrypted, and photos keep the place they were taken.\n\niOS decides when an app may work in the background, mostly at night while charging, and never after you close the app from the app switcher. Keep the app open for the first backup of a large library. This does not back up apps, messages or settings.")
+                Text("Deleting a file on this device never deletes its copy. Copies are not encrypted, and photos keep the place they were taken.\n\niOS decides when an app may work in the background, mostly at night while charging, and never after you close the app from the app switcher. \(firstBackup) This does not back up apps, messages or settings.")
             }
         }
         .navigationTitle("Backup")
@@ -28,6 +28,14 @@ struct BackupsView: View {
         // Changed in Settings, perhaps.
         .onChange(of: phase) { _ in access = kuthuri.photos.access() }
         .sheet(isPresented: editing(draft, isImport: false)) { if let profile = draft.value { BackupEditor(first: profile) } }
+    }
+
+    /// See `ContinuedBackup`.
+    private var firstBackup: String {
+        if #available(iOS 26.0, *) {
+            return "What you start with Back up now can go on after you leave the app, until iOS ends it. For the first backup of a large library, open the app again from time to time."
+        }
+        return "Keep the app open for the first backup of a large library."
     }
 
     private var active: [BackupView] { shown.filter { $0.status.profile.isEnabled } }

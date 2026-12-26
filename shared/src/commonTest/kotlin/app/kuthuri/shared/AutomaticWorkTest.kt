@@ -26,9 +26,11 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -234,5 +236,60 @@ class AutomaticWorkTest {
         phone.pass(5.minutes)
         assertEquals(setOf("1.txt"), phone.names())
         assertNotNull(phone.runs(profile).firstOrNull { it.outcome == BackupRun.Outcome.COMPLETED })
+    }
+
+    @Test
+    fun tellsHowFarTheBackupsAreThatTheUserAskedFor() = test { cloud ->
+        val phone = Phone(this, cloud).apply { connect() }
+        val first = phone.profile("first", "1.txt", "2.txt")
+        val second = phone.profile("second", "3.txt", kind = SourceKind.IMPORT_FOLDER)
+        val seen = mutableListOf<AskedProgress?>()
+        backgroundScope.launch { phone.work.askedProgress.collect { seen += it } }
+        phone.conditions.value = mobile
+        phone.work.start(backgroundScope)
+        phone.pass(1.minutes)
+        assertEquals(listOf<AskedProgress?>(null), seen)
+
+        phone.work.requestBackup(first.id)
+        phone.work.requestBackup(second.id)
+        phone.pass(1.seconds)
+        assertEquals(AskedProgress(0.0, 0, 0, isImport = false, isWaiting = true), seen.last())
+
+        val halfway = CompletableDeferred<Unit>()
+        phone.device.provider.beforeUpload = { if (it == 2) halfway.await() }
+        phone.conditions.value = wifi
+        phone.pass(1.minutes)
+        val now = assertNotNull(seen.last())
+        assertEquals(listOf<Any>(1, 2, false), listOf(now.files, now.totalFiles, now.isWaiting))
+        assertEquals(0.25, now.share)
+        halfway.complete(Unit)
+        phone.pass(1.minutes)
+        assertNull(seen.last())
+        val shares = seen.filterNotNull().map { it.share }
+        assertEquals(shares.sorted(), shares, "It never goes back")
+        assertTrue(shares.last() > 0.5)
+        assertTrue(seen.any { it?.isImport == true })
+        // One that is due by itself is nobody's to wait for.
+        phone.pass(7.hours)
+        assertNull(seen.last())
+        assertEquals(2, phone.runs(first).size)
+    }
+
+    @Test
+    fun aLargeFileMovesTheProgressWhileItIsSent() = test { cloud ->
+        val phone = Phone(this, cloud).apply { connect() }
+        val profile = phone.profile("p", "1.txt")
+        val seen = mutableListOf<AskedProgress?>()
+        backgroundScope.launch { phone.work.askedProgress.collect { seen += it } }
+        phone.device.provider.afterUpload = { awaitCancellation() } // After one byte was reported.
+        phone.work.start(backgroundScope)
+        phone.work.requestBackup(profile.id)
+        phone.pass(1.minutes)
+        assertEquals(1.0 / "content of 1.txt".length, assertNotNull(seen.last()).share)
+        // Turning it off ends the wait.
+        phone.work.backupChanged(profile.id)
+        phone.device.backups.save(phone.device.account().id, profile.copy(isEnabled = false), phone.device.clock.now())
+        phone.pass(1.seconds)
+        assertNull(seen.last())
     }
 }

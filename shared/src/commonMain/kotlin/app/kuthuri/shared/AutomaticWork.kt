@@ -26,19 +26,24 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -49,6 +54,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the device offers at the moment. */
 data class Conditions(val isOnline: Boolean, val isUnmetered: Boolean, val isCharging: Boolean)
+
+/** How far the backups and imports are that the user asked for and that are not finished. */
+data class AskedProgress(
+    /** From 0 to 1, for all of them together. */
+    val share: Double,
+    /** Of the one being made. Zero while it is still looking for files. */
+    val files: Int,
+    val totalFiles: Int,
+    val isImport: Boolean,
+    /** True if none can go on for now, for example because there is no Wi-Fi. */
+    val isWaiting: Boolean,
+)
 
 /**
  * Decides when to send, synchronise and back up. Android leaves this to WorkManager. iOS only offers to wake the app
@@ -84,6 +101,43 @@ class AutomaticWork(
 
     /** Backups the user asked for that have not finished, for example because there is no Wi-Fi. */
     val waitingBackups: StateFlow<Set<ProfileId>> = asked
+
+    /** Null when the user asked for none, or all have finished. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val askedProgress: Flow<AskedProgress?> = coordinator.status.flatMapLatest { status ->
+        val account = (status as? StorageStatus.Ready)?.account ?: return@flatMapLatest flowOf(null)
+        // Those that finished count too, or the share would start again with each.
+        val seen = mutableSetOf<ProfileId>()
+        var reached = 0.0
+        val state = combine(asked, running, pausedUntil, conditions, ::Asked)
+        combine(state, store.observeStatus(account.id), transfers.currentShare) { now, statuses, current ->
+            if (now.asked.isEmpty()) {
+                seen.clear()
+                reached = 0.0
+                return@combine null
+            }
+            seen += now.asked
+            val status = statuses.find { it.profile.id == now.running?.id && it.profile.id in now.asked }
+            val run = status?.lastRun?.takeIf { it.finishedAt == null }
+            val files = run?.let { it.done + it.failed } ?: 0
+            val total = run?.total ?: 0
+            val isWaiting = status == null &&
+                statuses.none { it.profile.id in now.asked && isAllowed(it.profile, now.conditions) && !isPaused(it.profile.id) }
+            // A later run only counts what is left, so it starts again. Otherwise a file is sent a moment before it is counted.
+            if (isWaiting) reached = 0.0
+            val finished = seen.size - now.asked.size
+            reached = maxOf(reached, (finished + if (total > 0) minOf((files + current) / total, 1.0) else 0.0) / seen.size)
+            AskedProgress(
+                share = reached,
+                files = files,
+                totalFiles = total,
+                isImport = status?.profile?.isImport == true,
+                isWaiting = isWaiting,
+            )
+        }
+    }.distinctUntilChanged()
+
+    private class Asked(val asked: Set<ProfileId>, val running: Running?, val paused: Map<ProfileId, Instant>, val conditions: Conditions)
 
     /** Call after adding to the transfer queue. */
     fun requestTransfers() {

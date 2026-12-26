@@ -20,6 +20,9 @@ class AppleBackups internal constructor(
     photos: PhotoLibrary,
     work: AutomaticWork,
 ) : BackupModel(coordinator, store, Platform(photos, work)) {
+    /** An [AskedProgress] while there are backups or imports that the user asked for, or null. */
+    val asked = work.askedProgress
+
     /** Returns false if the app that has the folder does not give lasting access to it. */
     fun addFolder(folder: NSURL): Boolean {
         addFolder(AppleSourceScanner.locator(folder) ?: return false, folder.lastPathComponent.orEmpty())

@@ -15,7 +15,7 @@ account or on an iPhone yet.
 | Photos, folders, ZIP files | `PhotoLibrary` and `AppleSourceScanner` |
 | Dates, sizes, previews | `AppleMediaInspector` |
 | When to do what | `AutomaticWork`, common code with tests. Android uses WorkManager for this |
-| Running in the background | `BackgroundWork` |
+| Running in the background | `BackgroundWork`, and `ContinuedBackup` from iOS 26 |
 | Putting it together | `Kuthuri`, which is what an app creates |
 
 ## Build and test
@@ -74,9 +74,12 @@ When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` fin
 
 - **Background work is up to iOS.** It gives about half a minute after leaving the app, and later wakes it when it sees fit, mostly at
   night while charging. It never does after the user closes the app from the app switcher. A first backup of a large library needs the
-  app open. The app must say so and must not promise more.
-- **Transfers cannot be handed to the system.** That works for web servers only, and TDLib has its own connection to Telegram. iOS 26
-  can let work the user started continue with a progress display. That would suit "Back up now" and is not built.
+  app open, or opened now and then on iOS 26. The app must say so and must not promise more.
+- **Transfers cannot be handed to the system.** That works for web servers only, and TDLib has its own connection to Telegram.
+- **From iOS 26, a backup or import that the user started can go on after they leave the app.** iOS shows its progress and lets them
+  end it. `ContinuedBackup` asks for this and passes on the progress that `AutomaticWork` works out, down to the part of a large file,
+  because iOS ends work that seems to get nowhere. It does not say whether the user or iOS ended it, so the backup is not turned off
+  then: it goes on while the app is open, and when it next may.
 - **Photos are backed up as originals,** with a Live Photo's video and the raw file if there is one. An edited photo is stored next
   to its original as "(edited)". Originals that are only in iCloud are downloaded first.
 - **iOS does not say how large a photo is** before it is read, so the size is not used to notice changes.
@@ -87,6 +90,7 @@ When TDLib is updated, `TdApi.kt` has to follow `td_api.tl`. `RealTdlibTest` fin
 ## Before a release
 
 - A test on an iPhone with a real account: photo access, iCloud originals, a night of background backup, Keychain after a restart
+- "Back up now" on an iPhone with iOS 26, then leaving the app: a simulator cannot run this
 - An Apple Developer membership, signing and the App Store's texts
 - The App Store's questions on privacy and on encryption. The app encrypts files itself, with standard methods
 - Apple's rule 5.2.2 wants an app that uses another service to be allowed to by that service's terms. The question to Telegram in

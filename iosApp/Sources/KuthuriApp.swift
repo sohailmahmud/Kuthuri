@@ -3,6 +3,8 @@ import SwiftUI
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     private(set) static var kuthuri: Kuthuri!
+    /// A `ContinuedBackup`, where there is one.
+    private var continued: AnyObject?
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -23,6 +25,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         )
         kuthuri.start()
         Self.kuthuri = kuthuri
+        if #available(iOS 26.0, *) { continued = ContinuedBackup() }
         return true
     }
 }

@@ -26,4 +26,17 @@ final class BridgeTests: XCTestCase {
         }, evaluatedWith: nil)
         wait(for: [ready], timeout: 30)
     }
+
+    /// What the system shows of a backup that goes on after the user left the app.
+    @available(iOS 26.0, *)
+    func testAContinuedBackupIsPutIntoWords() {
+        func words(_ files: Int32, _ total: Int32, isImport: Bool = false, isWaiting: Bool = false) -> [String] {
+            let asked = AskedProgress(share: 0, files: files, totalFiles: total, isImport: isImport, isWaiting: isWaiting)
+            return [asked.title, asked.subtitle]
+        }
+        XCTAssertEqual(words(0, 0), ["Backup", "Looking for new files"])
+        XCTAssertEqual(words(3, 20, isImport: true), ["Import", "3 of 20 files"])
+        XCTAssertEqual(words(3, 20, isWaiting: true), ["Backup", "Continues when it can"])
+        XCTAssertTrue((Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []).contains(ContinuedBackup.identifier))
+    }
 }

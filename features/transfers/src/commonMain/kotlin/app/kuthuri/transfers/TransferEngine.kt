@@ -47,6 +47,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
@@ -122,6 +123,9 @@ class TransferEngine(
     /** Held while staging, so clean-up cannot take a staged file that has no job yet. */
     private val stagingLock = Mutex()
     private val active = MutableStateFlow<Active?>(null)
+
+    /** How much of the file on its way is done, from 0 to 1. */
+    val currentShare: StateFlow<Double> field = MutableStateFlow(0.0)
 
     /**
      * Copies [source] into staging and queues it, as a new file in [folderId] or as a new version of [replaces].
@@ -382,6 +386,7 @@ class TransferEngine(
             transfers.fail(job.id, e.message ?: "Could not read or write a local file")
         } finally {
             active.value = null
+            currentShare.value = 0.0
         }
         return null
     }
@@ -429,7 +434,7 @@ class TransferEngine(
             file = staged,
             manifest = ObjectManifest(ManifestKind.OBJECT, version),
             preview = previews.pathFor(version.hash).takeIf { withContext(io) { fileSystem.exists(it) } },
-            onProgress = progressRecorder(job.id),
+            onProgress = progressRecorder(job),
         )
         finish(job, TransferOutcome.UPLOADED, version, RemoteObject(ref, version.hash, version.sizeBytes))
     }
@@ -495,7 +500,7 @@ class TransferEngine(
     /** Leaves nothing at the destination unless the content matches its hash. */
     private suspend fun fetchVerified(ref: RemoteRef, job: TransferJob): Boolean {
         withContext(io) { requireSpace(job.version.sizeBytes) }
-        val cached = provider.download(ref, progressRecorder(job.id))
+        val cached = provider.download(ref, progressRecorder(job))
         val target = job.localPath.toPath()
         val intact = withContext(io) {
             fileSystem.createDirectories(target.parent!!)
@@ -521,13 +526,14 @@ class TransferEngine(
     }
 
     /** Limits progress writes, which would otherwise wake every observer for each network packet. */
-    private fun progressRecorder(id: JobId): suspend (Long) -> Unit {
+    private fun progressRecorder(job: TransferJob): suspend (Long) -> Unit {
         var last = Instant.DISTANT_PAST
         return { bytes ->
             val now = clock.now()
             if (now - last >= PROGRESS_INTERVAL) {
                 last = now
-                transfers.setProgress(id, bytes)
+                transfers.setProgress(job.id, bytes)
+                currentShare.value = (bytes.toDouble() / job.version.sizeBytes).coerceIn(0.0, 1.0)
             }
         }
     }

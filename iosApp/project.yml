@@ -54,7 +54,7 @@ targets:
         NSPhotoLibraryUsageDescription: Kuthuri copies the photos you choose to your own Telegram account.
         NSFaceIDUsageDescription: Opens your vault, if you choose to.
         UIBackgroundModes: [fetch, processing]
-        BGTaskSchedulerPermittedIdentifiers: [app.kuthuri.refresh, app.kuthuri.backup]
+        BGTaskSchedulerPermittedIdentifiers: [app.kuthuri.refresh, app.kuthuri.backup, app.kuthuri.now]
         # Files are encrypted with standard methods. Answer the App Store's question about this before a release.
   KuthuriTests:
     type: bundle.unit-test
