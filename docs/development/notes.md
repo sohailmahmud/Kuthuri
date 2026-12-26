@@ -100,8 +100,8 @@ Each of the first four changes what users get, so the publisher chooses. The sug
 - **Foreground time limit.** Android 15 and later limit `dataSync` foreground services to 6 hours a day. "Back up now" does not
   use one from Android 14: `BackupJob` is a job for transfers that the user started, which has no such limit. Imports and files added
   by hand still do. Scheduled runs usually may not start a foreground service at all and get about ten minutes at a time, so a file
-  that takes longer needs "Back up now". **`BackupJob` was written without Android's build tools. It has to be compiled, get a test in
-  `BackgroundTest`, and be tried on a phone.**
+  that takes longer needs "Back up now". `BackgroundTest` covers `BackupJob`, but it **has to be tried
+  on a phone.**
 - **Google Play's photo policy.** The declaration is written, in [store.md](../release/store.md). Google decides.
 - **Telegram terms.** Reviewed in [terms-review.md](../telegram/terms-review.md). Whether Telegram accepts an app that only stores
   files is a question for Telegram itself. [A draft of it](../telegram/question.md) is ready.
